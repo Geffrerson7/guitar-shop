@@ -110,7 +110,9 @@ function botonConfirmar(page: Page) {
 }
 
 const sinStripe = process.env.STRIPE_E2E === "0";
-const destinoStripe = /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test_/;
+// Stripe puede cambiar la ruta alojada; comprobamos el dominio y la sesión.
+const destinoStripe =
+  /^https:\/\/checkout\.stripe\.com\/(?:[^/?#]+\/)*cs_test_[A-Za-z0-9]+(?:[?#].*)?$/;
 
 async function interceptarPaginaStripe(page: Page) {
   // El servidor crea una sesión real de test. La E2E verifica la navegación
@@ -182,6 +184,9 @@ test("catálogo → carrito → Stripe, con teclado, y confirmación solo tras w
     estado: "pendiente",
     stripeSessionId: expect.stringMatching(/^cs_test_/),
   });
+  expect(new URL(page.url()).pathname.split("/").at(-1)).toBe(
+    pedido!.stripeSessionId,
+  );
   const codigo = pedido!.codigo;
   await page.goto(`/pedido/${codigo}`);
   await expect(
