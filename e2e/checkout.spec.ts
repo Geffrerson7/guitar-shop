@@ -259,7 +259,11 @@ test("catálogo → carrito → Stripe, con teclado, y confirmación solo tras w
 
   // El detalle ya refleja el stock nuevo (la acción invalida su caché).
   await page.goto(`/producto/${pieza.id}`);
-  await expect(page.getByText(textoStock(stockAntes - 1))).toBeVisible();
+  await expect(
+    page
+      .getByRole("main")
+      .getByText(textoStock(stockAntes - 1), { exact: true }),
+  ).toBeVisible();
 
   expect(externas).toEqual([expect.stringMatching(destinoStripe)]);
   // Sin avisos de hidratación ni errores en todo el recorrido.
