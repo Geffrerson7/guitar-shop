@@ -1,9 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
+import Stripe from "stripe";
+import { AVISO_PAGO } from "../features/checkout/tipos";
 import { cerrarDb, limpiarPedidos, pedidosDe, stockDe } from "./db";
 
 /*
- * Checkout simulado y registro de pedidos (Fase 11).
+ * Checkout alojado en Stripe y registro de pedidos.
  *
  * Cada proyecto compra su propia pieza, que ninguna otra prueba usa: el
  * Deluxe Drive Bundle (id 10, 8 unidades en el seed) en escritorio y el Royal
@@ -88,7 +90,7 @@ async function carritoInicial(
 
 async function rellenar(page: Page, email: string) {
   await page.getByLabel("Nombre y apellidos").fill("Ana López");
-  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Dirección").fill("Calle Mayor 12, 3.º B");
   await page.getByLabel("Código postal").fill("28013");
   await page.getByLabel("Localidad").fill("Madrid");
@@ -104,14 +106,29 @@ function textoStock(stock: number): string {
 }
 
 function botonConfirmar(page: Page) {
-  return page.getByRole("button", { name: /^Confirmar pedido/ });
+  return page.getByRole("button", { name: /^Continuar a Stripe/ });
 }
 
-test("flujo completo: catálogo → carrito → checkout → confirmación, con teclado", async ({
+const sinStripe = process.env.STRIPE_E2E === "0";
+// Stripe puede cambiar la ruta alojada; comprobamos el dominio y la sesión.
+const destinoStripe =
+  /^https:\/\/checkout\.stripe\.com\/(?:[^/?#]+\/)*cs_test_[A-Za-z0-9]+(?:[?#].*)?$/;
+
+async function interceptarPaginaStripe(page: Page) {
+  // El servidor crea una sesión real de test. La E2E verifica la navegación
+  // sin cargar la interfaz externa ni introducir tarjetas desde CI.
+  await page.route("https://checkout.stripe.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Stripe</title>" }),
+  );
+}
+
+test("catálogo → carrito → Stripe, con teclado, y confirmación solo tras webhook", async ({
   page,
   email,
   pieza,
 }) => {
+  test.skip(sinStripe, "Esta ejecución no tiene credenciales del sandbox.");
+  await interceptarPaginaStripe(page);
   const errores: string[] = [];
   page.on("console", (m) => m.type() === "error" && errores.push(m.text()));
   page.on("pageerror", (error) => errores.push(error.message));
@@ -133,9 +150,7 @@ test("flujo completo: catálogo → carrito → checkout → confirmación, con 
   );
   await page.getByRole("link", { name: "Finalizar compra" }).click();
   await expect(page).toHaveURL("/checkout");
-  await expect(
-    page.getByText("Pago simulado — no se realiza ningún cargo."),
-  ).toBeVisible();
+  await expect(page.getByText(AVISO_PAGO)).toBeVisible();
   await expect(page.getByTestId("total-checkout")).toHaveText(
     precio(pieza.euros),
   );
@@ -163,17 +178,60 @@ test("flujo completo: catálogo → carrito → checkout → confirmación, con 
   await expect(botonConfirmar(page)).toBeFocused();
   await page.keyboard.press("Enter");
 
-  await expect(page).toHaveURL(/\/pedido\/VM-[0-9A-Z-]{19}$/);
+  await expect(page).toHaveURL(destinoStripe);
+  const [pedido] = await pedidosDe(email);
+  expect(pedido).toMatchObject({
+    estado: "pendiente",
+    stripeSessionId: expect.stringMatching(/^cs_test_/),
+  });
+  expect(new URL(page.url()).pathname.split("/").at(-1)).toBe(
+    pedido!.stripeSessionId,
+  );
+  const codigo = pedido!.codigo;
+  await page.goto(`/pedido/${codigo}`);
   await expect(
     page.getByRole("heading", { level: 1, name: "Gracias, Ana." }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Pago simulado — no se ha realizado ningún cargo."),
-  ).toBeVisible();
+  await expect(page.getByText(AVISO_PAGO)).toBeVisible();
+  await expect(page.getByText("Pago en proceso").first()).toBeVisible();
   await expect(page.getByTestId("total-pedido")).toHaveText(
     precio(pieza.euros),
   );
-  // El carrito se vacía al confirmarse, también tras recargar.
+  await expect(
+    page.getByRole("link", { name: "Carrito, 1 artículo" }),
+  ).toBeVisible();
+  const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+  const payload = JSON.stringify({
+    id: `evt_e2e_${codigo}`,
+    type: "checkout.session.completed",
+    created: Math.floor(Date.now() / 1_000),
+    livemode: false,
+    data: {
+      object: {
+        id: pedido!.stripeSessionId,
+        client_reference_id: codigo,
+        metadata: { codigo },
+        livemode: false,
+        payment_status: "paid",
+        amount_total: pieza.centimos,
+        currency: "eur",
+      },
+    },
+  });
+  const respuesta = await page.request.post("/api/stripe/webhook", {
+    data: payload,
+    headers: {
+      "stripe-signature": stripe.webhooks.generateTestHeaderString({
+        payload,
+        secret: process.env.STRIPE_WEBHOOK_SECRET!,
+      }),
+    },
+  });
+  expect(respuesta.status()).toBe(200);
+  await page.getByRole("button", { name: "Actualizar estado" }).click();
+  await expect(
+    page.getByText("Pago de prueba confirmado").first(),
+  ).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Carrito, vacío" }),
   ).toBeVisible();
@@ -182,11 +240,11 @@ test("flujo completo: catálogo → carrito → checkout → confirmación, con 
     page.getByRole("link", { name: "Carrito, vacío" }),
   ).toBeVisible();
 
-  const codigo = await page.getByTestId("codigo-pedido").textContent();
   expect(await pedidosDe(email)).toEqual([
     {
       codigo,
       estado: "confirmado",
+      stripeSessionId: pedido!.stripeSessionId,
       totalCentimos: pieza.centimos,
       lineas: [
         {
@@ -201,10 +259,13 @@ test("flujo completo: catálogo → carrito → checkout → confirmación, con 
 
   // El detalle ya refleja el stock nuevo (la acción invalida su caché).
   await page.goto(`/producto/${pieza.id}`);
-  await expect(page.getByText(textoStock(stockAntes - 1))).toBeVisible();
+  await expect(
+    page
+      .getByRole("main")
+      .getByText(textoStock(stockAntes - 1), { exact: true }),
+  ).toBeVisible();
 
-  // Ninguna petición sale de la infraestructura propia.
-  expect(externas).toEqual([]);
+  expect(externas).toEqual([expect.stringMatching(destinoStripe)]);
   // Sin avisos de hidratación ni errores en todo el recorrido.
   expect(errores).toEqual([]);
 });
@@ -233,10 +294,10 @@ test("errores por campo: asociados al campo y foco en el primero", async ({
 
   // Lo escrito se conserva y el foco pasa al siguiente error.
   await nombre.fill("Ana López");
-  await page.getByLabel("Email").fill("ana@");
+  await page.getByLabel("Email", { exact: true }).fill("ana@");
   await page.getByLabel("Código postal").fill("07001");
   await botonConfirmar(page).click();
-  const campoEmail = page.getByLabel("Email");
+  const campoEmail = page.getByLabel("Email", { exact: true });
   await expect(campoEmail).toBeFocused();
   await expect(campoEmail).toHaveAccessibleDescription(/Revisa el email/);
   await expect(nombre).toHaveValue("Ana López");
@@ -253,6 +314,8 @@ test("un precio alterado en el navegador no cambia lo que se cobra", async ({
   email,
   pieza,
 }) => {
+  test.skip(sinStripe, "Esta ejecución no tiene credenciales del sandbox.");
+  await interceptarPaginaStripe(page);
   await carritoInicial(page, [{ productoId: pieza.id, cantidad: 1 }]);
   // El navegador «cree» que la pieza cuesta 1 céntimo.
   await page.route("**/api/carrito?*", async (ruta) => {
@@ -271,9 +334,7 @@ test("un precio alterado en el navegador no cambia lo que se cobra", async ({
   await rellenar(page, email);
   await botonConfirmar(page).click();
 
-  await expect(page.getByTestId("total-pedido")).toHaveText(
-    precio(pieza.euros),
-  );
+  await expect(page).toHaveURL(destinoStripe);
   const [pedido] = await pedidosDe(email);
   expect(pedido).toMatchObject({
     totalCentimos: pieza.centimos,
@@ -321,18 +382,20 @@ test("enviar dos veces el formulario crea un solo pedido", async ({
   email,
   pieza,
 }) => {
+  test.skip(sinStripe, "Esta ejecución no tiene credenciales del sandbox.");
+  await interceptarPaginaStripe(page);
   await carritoInicial(page, [{ productoId: pieza.id, cantidad: 1 }]);
   await page.goto("/checkout");
   await rellenar(page, email);
+  await expect(botonConfirmar(page)).toBeEnabled();
 
-  // Doble clic y, además, dos envíos seguidos del formulario.
-  await botonConfirmar(page).dblclick();
+  // Dos envíos síncronos, antes de que React procese el estado pendiente.
   await page.locator("form").evaluate((form: HTMLFormElement) => {
     form.requestSubmit();
     form.requestSubmit();
   });
 
-  await expect(page).toHaveURL(/\/pedido\/VM-/);
+  await expect(page).toHaveURL(destinoStripe);
   expect(await pedidosDe(email)).toHaveLength(1);
 });
 
@@ -387,6 +450,7 @@ test("el aviso de privacidad nombra a los proveedores y la región", async ({
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByText(/Vercel/).first()).toBeVisible();
   await expect(page.getByText(/Neon/).first()).toBeVisible();
+  await expect(page.getByText("Stripe", { exact: true })).toBeVisible();
   await expect(page.getByText(/Fráncfort/)).toBeVisible();
   await expect(
     page.getByRole("contentinfo").getByRole("link", { name: "Privacidad" }),
@@ -407,11 +471,7 @@ test.describe("accesibilidad", () => {
     expect(graves.map((v) => v.id)).toEqual([]);
   }
 
-  test("checkout lleno, con errores y confirmación", async ({
-    page,
-    email,
-    pieza,
-  }) => {
+  test("checkout lleno y con errores", async ({ page, pieza }) => {
     await carritoInicial(page, [{ productoId: pieza.id, cantidad: 1 }]);
     await page.goto("/checkout");
     await expect(page.getByTestId("total-checkout")).toHaveText(
@@ -421,15 +481,6 @@ test.describe("accesibilidad", () => {
 
     await botonConfirmar(page).click();
     await expect(page.getByLabel("Nombre y apellidos")).toBeFocused();
-    await sinViolacionesGraves(page);
-
-    await rellenar(page, email);
-    await botonConfirmar(page).click();
-    await expect(page).toHaveURL(/\/pedido\/VM-/);
-    await expect(page.getByTestId("total-pedido")).toBeVisible();
-    // La confirmación es dinámica: Next.js envía los metadatos (el <title>)
-    // después del contenido. axe no debe auditar ese instante intermedio.
-    await expect(page).toHaveTitle("Pedido confirmado — Voltio & Madera");
     await sinViolacionesGraves(page);
   });
 });

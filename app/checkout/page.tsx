@@ -21,7 +21,7 @@ export default function Checkout() {
         <PageTitle
           eyebrow="Último paso"
           title="Finalizar compra"
-          intro="Solo te pedimos lo necesario para enviarte el pedido. El pago es simulado: no se realiza ningún cargo."
+          intro="Solo te pedimos lo necesario para enviarte el pedido. Introducirás la tarjeta de prueba en la página de Stripe."
         />
         <FormularioCheckout />
       </Container>

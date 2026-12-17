@@ -54,12 +54,14 @@ export async function confirmarPedido(
 
     // El detalle lee el stock de la caché: que la próxima visita ya vea el
     // nuevo (lectura de las propias escrituras, solo en Server Actions).
-    if (!resultado.repetido) {
-      for (const id of resultado.productoIds) {
-        updateTag(cacheTags.producto(id));
-      }
+    for (const id of resultado.productoIds) {
+      updateTag(cacheTags.producto(id));
     }
-    return { estado: "ok", codigo: resultado.codigo };
+    return {
+      estado: "ok",
+      codigo: resultado.codigo,
+      urlPago: resultado.urlPago,
+    };
   } catch (error) {
     // Sin datos personales en el registro: solo el tipo de error.
     console.error(
@@ -69,7 +71,7 @@ export async function confirmarPedido(
     return {
       estado: "error",
       mensaje:
-        "No hemos podido registrar el pedido. No se ha guardado nada; inténtalo de nuevo en unos minutos.",
+        "No hemos podido abrir Stripe Checkout. Inténtalo de nuevo en unos minutos.",
     };
   }
 }
