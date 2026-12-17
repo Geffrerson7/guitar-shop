@@ -11,7 +11,7 @@ import {
   type HTMLInputTypeAttribute,
 } from "react";
 import Link from "next/link";
-import { confirmarPedido } from "@/app/checkout/actions";
+import { confirmarPedido } from "@/app/(tienda)/checkout/actions";
 import { buttonClasses } from "@/components/ui/buttonStyles";
 import { calcularCarrito } from "@/features/carrito/calculo";
 import { textoUnidades, useCarrito } from "@/features/carrito/CarritoProvider";

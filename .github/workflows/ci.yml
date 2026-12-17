@@ -51,6 +51,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Secreto temporal de autenticación
+        run: echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
       - uses: pnpm/action-setup@v6
         with:
           version: ${{ env.PNPM_VERSION }}

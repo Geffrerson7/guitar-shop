@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   // Sin APIs exclusivas de Vercel: la app se sirve con `next build` + `next start`
   // en cualquier servidor Node.
   poweredByHeader: false,
+  experimental: { authInterrupts: true },
   images: {
     // AVIF primero (más ligero) y WebP como respaldo.
     formats: ["image/avif", "image/webp"],

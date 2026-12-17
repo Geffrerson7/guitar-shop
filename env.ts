@@ -31,6 +31,11 @@ const schema = z.object({
   DIRECT_URL: postgresUrl.optional(),
   /** URL pública del sitio. Opcional (ver lib/site.ts). */
   SITE_URL: z.url({ protocol: /^https?$/ }).optional(),
+  BETTER_AUTH_SECRET: z
+    .string()
+    .trim()
+    .min(32, "debe tener al menos 32 caracteres"),
+  BETTER_AUTH_URL: z.url({ protocol: /^https?$/ }).optional(),
   STRIPE_SECRET_KEY: z.string().regex(/^sk_test_[A-Za-z0-9]+$/, {
     error: "debe ser una clave de Stripe en modo test (sk_test_…)",
   }),

@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "next dev",
+    "admin:crear": "node --env-file-if-exists=.env --conditions=react-server --import tsx scripts/crear-admin.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
@@ -21,8 +22,10 @@
     "db:studio": "prisma studio"
   },
   "dependencies": {
+    "@better-auth/prisma-adapter": "^1.7.30",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "better-auth": "^1.7.30",
     "next": "16.4.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

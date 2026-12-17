@@ -13,6 +13,7 @@ try {
 // Vitest firma eventos localmente y simula las llamadas salientes a Stripe.
 process.env.STRIPE_SECRET_KEY ??= "sk_test_vitest";
 process.env.STRIPE_WEBHOOK_SECRET ??= "whsec_vitest";
+process.env.BETTER_AUTH_SECRET ??= crypto.randomUUID();
 
 /*
  * Pruebas unitarias: utilidades, capa de datos y componentes síncronos.

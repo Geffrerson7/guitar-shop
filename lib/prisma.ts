@@ -15,7 +15,11 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
-  const adapter = new PrismaPg({ connectionString: env.DATABASE_URL });
+  // Los scripts de una sola ejecución pueden terminar con el pool inactivo.
+  const adapter = new PrismaPg({
+    connectionString: env.DATABASE_URL,
+    allowExitOnIdle: true,
+  });
   return new PrismaClient({ adapter });
 }
 
