@@ -106,3 +106,11 @@ export async function cerrarDb(): Promise<void> {
   await pool?.end();
   pool = undefined;
 }
+
+export async function revocarAdmin(email: string) {
+  await db().query(`UPDATE "user" SET role = 'user' WHERE email = $1`, [email]);
+}
+
+export async function limpiarAdmin(email: string) {
+  await db().query(`DELETE FROM "user" WHERE email = $1`, [email]);
+}

@@ -7,12 +7,22 @@ vi.stubEnv("DATABASE_URL", "postgresql://u:p@localhost:5432/db");
 const { parseEnv } = await import("./env");
 
 const valido = {
+  BETTER_AUTH_SECRET: "s".repeat(32),
   DATABASE_URL: "postgresql://u:p@localhost:5432/db",
   STRIPE_SECRET_KEY: "sk_test_prueba",
   STRIPE_WEBHOOK_SECRET: "whsec_prueba",
 };
 
 describe("parseEnv", () => {
+  it("exige un secreto de sesión y un origen HTTP válido", () => {
+    expect(() => parseEnv({ ...valido, BETTER_AUTH_SECRET: "corto" })).toThrow(
+      /BETTER_AUTH_SECRET/,
+    );
+    expect(() =>
+      parseEnv({ ...valido, BETTER_AUTH_URL: "ftp://test" }),
+    ).toThrow(/BETTER_AUTH_URL/);
+  });
+
   it("acepta un entorno mínimo válido", () => {
     expect(parseEnv(valido)).toEqual(valido);
   });

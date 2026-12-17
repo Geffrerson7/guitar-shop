@@ -4,6 +4,29 @@ import nextTs from "eslint-config-next/typescript";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import prettier from "eslint-config-prettier/flat";
 
+const datos = "(^|/)(lib/prisma|generated/prisma|@prisma)(/|$)";
+const interfaz = "(^|/)(app|components|features)(/|$)";
+
+function limitar(files, regex) {
+  return {
+    files,
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex,
+              message:
+                "Respeta las capas: interfaz → servicios → repositorios.",
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
 export default defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -18,6 +41,12 @@ export default defineConfig([
       "@typescript-eslint/ban-ts-comment": "error",
     },
   },
+  limitar(
+    ["{app,components,features}/**/*.{ts,tsx}", "proxy.ts"],
+    `${datos}|(^|/)repositories/`,
+  ),
+  limitar(["services/**/*.ts"], `${datos}|${interfaz}|^next/(headers|server)$`),
+  limitar(["repositories/**/*.ts"], `${interfaz}|(^|/)services/|^next/`),
   // Siempre al final: desactiva las reglas de estilo que decide Prettier.
   prettier,
   globalIgnores([
