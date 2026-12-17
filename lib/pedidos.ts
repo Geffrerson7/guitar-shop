@@ -137,6 +137,7 @@ export async function crearPedido(
           pedido.codigo,
           pedido.email,
           calculo.items,
+          datos.tema,
         );
         const urlPago = urlCheckout(sesion);
         if (!urlPago) throw new Error("Sesión de Stripe no utilizable");

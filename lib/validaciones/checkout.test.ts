@@ -39,6 +39,7 @@ describe("validarCheckout", () => {
     expect(resultado).toEqual({
       ok: true,
       datos: {
+        tema: "light",
         contacto: {
           nombre: "Ana López",
           email: "ana.lopez@example.es",
@@ -55,6 +56,17 @@ describe("validarCheckout", () => {
         ],
         claveIdempotencia: CLAVE,
       },
+    });
+  });
+
+  it("acepta el tema oscuro y descarta colores enviados por el cliente", () => {
+    expect(validarCheckout(valido({ tema: "dark" }))).toMatchObject({
+      ok: true,
+      datos: { tema: "dark" },
+    });
+    expect(validarCheckout(valido({ tema: "#abcdef" }))).toMatchObject({
+      ok: true,
+      datos: { tema: "light" },
     });
   });
 

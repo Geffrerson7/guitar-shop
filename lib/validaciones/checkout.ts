@@ -91,6 +91,7 @@ export interface LineaSolicitada {
 }
 
 export interface DatosCheckout {
+  tema: "light" | "dark";
   contacto: {
     nombre: string;
     email: string;
@@ -172,6 +173,7 @@ export function validarCheckout(
   return {
     ok: true,
     datos: {
+      tema: valores.tema === "dark" ? "dark" : "light",
       contacto: {
         nombre,
         email,

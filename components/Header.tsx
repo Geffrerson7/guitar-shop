@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import LinkSpinner from "./LinkSpinner";
+import ThemeToggle from "./ThemeToggle";
 import Container from "./ui/Container";
 import { textoUnidades, useCarrito } from "@/features/carrito/CarritoProvider";
 
@@ -129,7 +130,8 @@ export default function Header() {
                 </li>
               );
             })}
-            <li>
+            <li className="flex items-center gap-1">
+              <ThemeToggle />
               <EnlaceCarrito actual={pathname === "/carrito"} />
             </li>
           </ul>

@@ -54,6 +54,7 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     clave: string = randomUUID(),
   ): DatosCheckout {
     return {
+      tema: "light",
       contacto: {
         nombre: "Ana López",
         email: `ana+${sufijo}@example.com`,
