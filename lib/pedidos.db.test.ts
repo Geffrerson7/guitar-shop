@@ -1,6 +1,15 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type Stripe from "stripe";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { DatosCheckout } from "./validaciones/checkout";
 
 /*
@@ -76,6 +85,25 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     secreto = (await import("@/env")).env.STRIPE_WEBHOOK_SECRET;
   });
 
+  function sesionAbierta(id: string) {
+    return {
+      id,
+      livemode: false,
+      status: "open",
+      url: `https://checkout.stripe.com/c/pay/${id}`,
+    } as Stripe.Response<Stripe.Checkout.Session>;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(
+      async (parametros) =>
+        sesionAbierta(`cs_test_${parametros?.client_reference_id}`),
+    );
+    vi.spyOn(stripe.checkout.sessions, "retrieve").mockImplementation(
+      async (id) => sesionAbierta(id),
+    );
+  });
+
   afterAll(async () => {
     if (!prisma) return;
     await prisma.eventoStripe.deleteMany({ where: { id: { in: eventos } } });
@@ -106,7 +134,9 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
       include: { lineas: { orderBy: { productoId: "asc" } } },
     });
     expect(pedido).toMatchObject({
-      estado: "confirmado",
+      estado: "pendiente",
+      stripeSessionId: `cs_test_${resultado.codigo}`,
+      pagadoEn: null,
       totalCentimos: 3 * 125_000,
       nombre: "Ana López",
       telefono: null,
@@ -122,6 +152,15 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
       expect.objectContaining({ productoId: b.id, cantidad: 1 }),
     ]);
     expect([await stockDe(a.id), await stockDe(b.id)]).toEqual([1, 0]);
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowed_payment_method_types: ["card"],
+        customer_email: `ana+${sufijo}@example.com`,
+        client_reference_id: resultado.codigo,
+        metadata: { codigo: resultado.codigo },
+      }),
+      { idempotencyKey: `checkout-${resultado.codigo}` },
+    );
   });
 
   it("el pedido no cambia si después cambia el producto", async () => {
@@ -227,7 +266,7 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   });
 
   it("reenviar con la misma clave devuelve el mismo pedido", async () => {
-    const a = await producto(5);
+    const a = await producto(1);
     const clave = randomUUID();
     const antes = await pedidosDePrueba();
 
@@ -243,12 +282,13 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     expect(primero.ok && segundo.ok && segundo.codigo).toBe(
       primero.ok && primero.codigo,
     );
-    expect(await stockDe(a.id)).toBe(4);
+    expect(await stockDe(a.id)).toBe(0);
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
     expect(await pedidosDePrueba()).toBe(antes + 1);
   });
 
   it("dos envíos simultáneos con la misma clave crean un solo pedido", async () => {
-    const a = await producto(5);
+    const a = await producto(1);
     const clave = randomUUID();
     const antes = await pedidosDePrueba();
 
@@ -261,7 +301,8 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     expect(resultados.every((r) => r.ok)).toBe(true);
     const codigos = new Set(resultados.map((r) => r.ok && r.codigo));
     expect(codigos.size).toBe(1);
-    expect(await stockDe(a.id)).toBe(4);
+    expect(await stockDe(a.id)).toBe(0);
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
     expect(await pedidosDePrueba()).toBe(antes + 1);
   });
 
@@ -282,19 +323,28 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     ).toBeNull();
   });
 
+  it("si Stripe falla, deshace el pedido y devuelve el stock", async () => {
+    const a = await producto(1);
+    const antes = await pedidosDePrueba();
+    const intento = datos([{ productoId: a.id, cantidad: 1 }]);
+    vi.mocked(stripe.checkout.sessions.create).mockRejectedValueOnce(
+      new Error("Stripe no disponible"),
+    );
+
+    await expect(pedidos.crearPedido(intento)).rejects.toThrow();
+    expect(await stockDe(a.id)).toBe(1);
+    expect(await pedidosDePrueba()).toBe(antes);
+    await expect(pedidos.crearPedido(intento)).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
   async function pedidoPendiente() {
     const pieza = await producto(1);
     const resultado = await pedidos.crearPedido(
       datos([{ productoId: pieza.id, cantidad: 1 }]),
     );
     if (!resultado.ok) throw new Error("El pedido debería haberse creado");
-    await prisma.pedido.update({
-      where: { codigo: resultado.codigo },
-      data: {
-        estado: "pendiente",
-        stripeSessionId: `cs_test_${resultado.codigo}`,
-      },
-    });
     return { codigo: resultado.codigo, productoId: pieza.id };
   }
 

@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
+import VaciarCarritoPagado from "@/components/checkout/VaciarCarritoPagado";
 import Container from "@/components/ui/Container";
 import PageTitle from "@/components/ui/PageTitle";
 import { buttonClasses } from "@/components/ui/buttonStyles";
+import { AVISO_PAGO, TARJETA_PRUEBA } from "@/features/checkout/tipos";
 import { getPedidoPorCodigo } from "@/lib/pedidos";
 import { enmascararEmail } from "@/lib/pedidos-calculo";
 import { formatPrice } from "@/utils/formatPrice";
@@ -20,13 +22,13 @@ import { formatPrice } from "@/utils/formatPrice";
  */
 
 export const metadata: Metadata = {
-  title: "Pedido confirmado",
+  title: "Estado del pedido",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };
 
 const textoEstado = {
-  pendiente: "Pendiente",
+  pendiente: "Pago en proceso",
   confirmado: "Confirmado",
   enviado: "Enviado",
   cancelado: "Cancelado",
@@ -43,26 +45,39 @@ export default async function Pedido({
 }: PageProps<"/pedido/[codigo]">) {
   await connection();
   const { codigo } = await params;
-  const pedido = await getPedidoPorCodigo(decodeURIComponent(codigo));
+  const pedido = await getPedidoPorCodigo(codigo);
   if (!pedido) notFound();
 
   const unidades = pedido.lineas.reduce((n, l) => n + l.cantidad, 0);
+  const estado = pedido.caducadoEn
+    ? "Pago caducado"
+    : pedido.estado === "confirmado" && pedido.pagadoEn
+      ? "Pago de prueba confirmado"
+      : textoEstado[pedido.estado];
+  const detalleEstado = {
+    pendiente:
+      "Todavía no hemos recibido la confirmación de Stripe. Si acabas de pagar, actualiza el estado en unos segundos.",
+    confirmado: `Hemos confirmado tu pedido. Te escribiremos a ${enmascararEmail(pedido.email)} cuando salga del taller.`,
+    enviado: "Tu pedido ha salido del taller.",
+    cancelado: pedido.caducadoEn
+      ? "La sesión de Stripe ha caducado y hemos liberado los artículos reservados."
+      : "Tu pedido ha sido cancelado.",
+  }[pedido.estado];
 
   return (
     <div className="py-16 sm:py-20">
       <Container>
+        {pedido.pagadoEn && pedido.estado !== "cancelado" && (
+          <VaciarCarritoPagado codigo={pedido.codigo} />
+        )}
         <PageTitle
-          eyebrow="Pedido registrado"
+          eyebrow={estado}
           title={`Gracias, ${pedido.nombre.split(" ")[0]}.`}
-          intro={`Hemos registrado tu pedido. Te escribiremos a ${enmascararEmail(pedido.email)} cuando salga del taller.`}
+          intro={detalleEstado}
         />
 
         <p className="mt-8 max-w-2xl rounded-2xl border border-line bg-paper-deep/40 px-5 py-4 text-base text-ink">
-          <strong className="font-medium">
-            Pago simulado — no se ha realizado ningún cargo.
-          </strong>{" "}
-          Es una tienda de demostración: el pedido queda registrado, pero nadie
-          te cobrará nada.
+          <strong className="font-medium">{AVISO_PAGO}</strong> {TARJETA_PRUEBA}
         </p>
 
         <div className="mt-12 grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-14">
@@ -119,7 +134,7 @@ export default async function Pedido({
                 </div>
                 <div className="flex items-baseline justify-between gap-4 py-4">
                   <dt className="text-ink-soft">Estado</dt>
-                  <dd className="text-ink">{textoEstado[pedido.estado]}</dd>
+                  <dd className="text-right text-ink">{estado}</dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-4 py-4">
                   <dt className="text-ink-soft">Fecha</dt>
@@ -151,6 +166,16 @@ export default async function Pedido({
                 tienes cualquier duda, escríbenos a info@voltioymadera.es
                 indicándolo.
               </p>
+              {pedido.estado === "pendiente" && (
+                <form action={`/pedido/${pedido.codigo}`} method="get">
+                  <button
+                    className={buttonClasses("solid", "mt-8 w-full")}
+                    type="submit"
+                  >
+                    Actualizar estado
+                  </button>
+                </form>
+              )}
               <Link
                 href="/catalogo"
                 className={buttonClasses("outline", "mt-8 w-full")}
