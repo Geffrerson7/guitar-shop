@@ -46,6 +46,22 @@
    Base
 --------------------------------------------------------------------------- */
 @layer base {
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --color-paper: #1c1917;
+    --color-paper-deep: #292524;
+    --color-ink: #f5efe4;
+    --color-ink-soft: #c4b9a9;
+    --color-line: #51483e;
+    --color-accent: #c99a5b;
+  }
+
+  /* El pie conserva su fondo oscuro y el contraste del dorado. */
+  html[data-theme="dark"] footer {
+    --color-ink: #151311;
+    --color-paper: #f5efe4;
+  }
+
   html {
     scroll-behavior: smooth;
   }
@@ -86,6 +102,11 @@
 --------------------------------------------------------------------------- */
 .nav-link {
   position: relative;
+}
+
+html[data-theme="dark"] .theme-moon,
+html:not([data-theme="dark"]) .theme-sun {
+  display: none;
 }
 
 .nav-link::after {

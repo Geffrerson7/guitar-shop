@@ -202,6 +202,7 @@ function Checkout() {
     if (enviando || estado.estado === "ok" || bloqueado || carrito.cargando)
       return;
     const datos = new FormData(evento.currentTarget);
+    datos.set("tema", document.documentElement.dataset.theme ?? "light");
     lineasDelEnvio.current = lineasEnviadas;
     startTransition(() => enviar(datos));
   }

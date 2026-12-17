@@ -3,6 +3,7 @@ import Stripe from "stripe";
 import { env } from "@/env";
 import type { ItemPedido } from "@/lib/pedidos-calculo";
 import { siteUrl } from "@/lib/site";
+import type { DatosCheckout } from "@/lib/validaciones/checkout";
 
 export const stripe = new Stripe(env.STRIPE_SECRET_KEY, {
   timeout: 5_000,
@@ -42,6 +43,7 @@ export async function crearSesionCheckout(
   codigo: string,
   email: string,
   items: readonly ItemPedido[],
+  tema: DatosCheckout["tema"],
 ) {
   // En un preview, SITE_URL puede apuntar al dominio canónico de producción.
   const preview = process.env.VERCEL_URL;
@@ -54,6 +56,11 @@ export async function crearSesionCheckout(
   return stripe.checkout.sessions.create(
     {
       mode: "payment",
+      // Colores paper y accent de app/globals.css para la página alojada.
+      branding_settings:
+        tema === "dark"
+          ? { background_color: "#1c1917", button_color: "#c99a5b" }
+          : { background_color: "#f5efe4", button_color: "#854d0e" },
       allowed_payment_method_types: ["card"],
       // Stripe mide el mínimo al recibir la petición. El margen de 15 s
       // cubre el tránsito y el reintento sin arriesgar un expires_at inválido.
