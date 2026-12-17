@@ -52,8 +52,7 @@ model Producto {
 }
 
 /// Estados de un pedido (Fase 11). La gestión llega con el panel (Fase 13).
-/// Con el pago simulado, un pedido nace `confirmado`; `pendiente` queda para
-/// un pago que se confirma después (Fase 11B).
+/// Los pedidos nuevos nacen `pendiente` hasta que Stripe confirma el pago.
 enum EstadoPedido {
   pendiente
   confirmado
@@ -83,12 +82,20 @@ model Pedido {
   totalCentimos     Int
   /// Momento en que se aceptó el aviso de privacidad.
   consentimientoEn  DateTime
+  stripeSessionId   String?      @unique
+  pagadoEn          DateTime?
+  caducadoEn        DateTime?
   creadoEn          DateTime     @default(now())
   actualizadoEn     DateTime     @updatedAt
   lineas            PedidoItem[]
 
   @@index([estado])
   @@index([creadoEn])
+}
+
+/// Registro de idempotencia de los webhooks procesados.
+model EventoStripe {
+  id String @id
 }
 
 /// Línea de pedido. Nombre, marca y precio se **copian** al comprar: el
