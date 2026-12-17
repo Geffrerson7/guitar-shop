@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import Header from "@/components/Header";
+import ThemeScript from "@/components/ThemeScript";
 import Footer from "@/components/Footer";
 import { CarritoProvider } from "@/features/carrito/CarritoProvider";
 import { bodoniModa, inter } from "@/lib/fonts";
@@ -44,19 +45,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       className={`${bodoniModa.variable} ${inter.variable}`}
     >
       <head>
-        {/* Aplicar la preferencia antes del primer pintado, incluso sin almacenamiento. */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(() => {
-              let theme;
-              try { theme = localStorage.getItem("theme"); } catch {}
-              if (theme !== "light" && theme !== "dark") {
-                theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-              }
-              document.documentElement.dataset.theme = theme;
-            })();`,
-          }}
-        />
+        <ThemeScript />
       </head>
       <body>
         {/* Sin JavaScript el reveal on scroll no se activa: el contenido
