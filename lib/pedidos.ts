@@ -155,6 +155,8 @@ export interface ResumenPedido {
   provincia: string;
   totalCentimos: number;
   creadoEn: Date;
+  pagadoEn: Date | null;
+  caducadoEn: Date | null;
   lineas: {
     productoId: number;
     nombre: string;
@@ -181,6 +183,8 @@ export async function getPedidoPorCodigo(
       provincia: true,
       totalCentimos: true,
       creadoEn: true,
+      pagadoEn: true,
+      caducadoEn: true,
       lineas: {
         orderBy: { id: "asc" },
         select: {
