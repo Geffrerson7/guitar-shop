@@ -11,15 +11,17 @@ import {
   type HTMLInputTypeAttribute,
 } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { confirmarPedido } from "@/app/checkout/actions";
 import { buttonClasses } from "@/components/ui/buttonStyles";
 import { calcularCarrito } from "@/features/carrito/calculo";
 import { textoUnidades, useCarrito } from "@/features/carrito/CarritoProvider";
 import { useProductosCarrito } from "@/features/carrito/useProductosCarrito";
 import {
+  AVISO_PAGO,
   CAMPOS_CHECKOUT,
+  CLAVE_PAGO,
   ESTADO_INICIAL,
+  TARJETA_PRUEBA,
   type CampoCheckout,
   type ErroresCheckout,
   type ProblemaLinea,
@@ -38,7 +40,7 @@ import { formatPrice } from "@/utils/formatPrice";
  *   intento lleva una clave de idempotencia; el servidor devuelve el mismo
  *   pedido si la clave se repite.
  * - Errores por campo asociados con `aria-describedby`; el foco va al primero.
- * - Al confirmarse se vacía el carrito y se navega a /pedido/[codigo].
+ * - El carrito espera a que Stripe confirme el pago.
  */
 
 const etiqueta = "mb-2 block text-sm font-medium text-ink";
@@ -150,8 +152,7 @@ export default function FormularioCheckout() {
 }
 
 function Checkout() {
-  const router = useRouter();
-  const { lineas, hidratado, vaciar } = useCarrito();
+  const { lineas, hidratado } = useCarrito();
   const ids = lineas.map((linea) => linea.productoId);
   const {
     conocidos,
@@ -169,11 +170,21 @@ function Checkout() {
   const [clave] = useState(() => crypto.randomUUID());
 
   const aviso = useRef<HTMLDivElement>(null);
+  const lineasDelEnvio = useRef("");
 
   useEffect(() => {
     if (estado.estado === "ok") {
-      vaciar();
-      router.replace(`/pedido/${estado.codigo}`);
+      if (estado.urlPago) {
+        try {
+          sessionStorage.setItem(
+            CLAVE_PAGO,
+            JSON.stringify([estado.codigo, lineasDelEnvio.current]),
+          );
+        } catch {
+          // Un navegador que bloquea el almacenamiento aún puede pagar.
+        }
+      }
+      window.location.assign(estado.urlPago ?? `/pedido/${estado.codigo}`);
       return;
     }
     if (estado.estado === "error-campos") {
@@ -184,21 +195,21 @@ function Checkout() {
     if (estado.estado === "error" || estado.estado === "error-stock") {
       aviso.current?.focus();
     }
-    // `vaciar` cambia con el carrito; solo interesa reaccionar al resultado.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [estado]);
 
   function onSubmit(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    if (enviando || estado.estado === "ok") return;
+    if (enviando || estado.estado === "ok" || bloqueado || carrito.cargando)
+      return;
     const datos = new FormData(evento.currentTarget);
+    lineasDelEnvio.current = lineasEnviadas;
     startTransition(() => enviar(datos));
   }
 
   if (estado.estado === "ok") {
     return (
       <p role="status" className="mt-12 text-base text-ink-soft">
-        Pedido registrado. Abriendo la confirmación…
+        {estado.urlPago ? "Abriendo Stripe Checkout…" : "Abriendo tu pedido…"}
       </p>
     );
   }
@@ -350,11 +361,8 @@ function Checkout() {
             id="checkout-pago"
             className="rounded-2xl border border-line bg-paper-deep/40 px-5 py-4 text-base text-ink"
           >
-            <strong className="font-medium">
-              Pago simulado — no se realiza ningún cargo.
-            </strong>{" "}
-            Es una tienda de demostración: no pedimos ningún dato de pago y el
-            pedido se registra sin cobrar nada.
+            <strong className="font-medium">{AVISO_PAGO}</strong>{" "}
+            {TARJETA_PRUEBA}
           </p>
         </fieldset>
 
@@ -380,7 +388,8 @@ function Checkout() {
                 aviso de privacidad
               </Link>{" "}
               y acepto que Voltio &amp; Madera use estos datos para tramitar y
-              enviar mi pedido.
+              enviar mi pedido y comparta mi email y las líneas del pedido con
+              Stripe para procesar el pago de prueba.
             </label>
           </div>
           {errores.consentimiento && (
@@ -402,17 +411,14 @@ function Checkout() {
           // envía; `onSubmit` ignora los envíos repetidos.
           aria-disabled={enviando || bloqueado || carrito.cargando}
           aria-describedby="checkout-pago"
-          onClick={(evento) => {
-            if (bloqueado || carrito.cargando) evento.preventDefault();
-          }}
           className={buttonClasses(
             "solid",
             "mt-10 w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-45 sm:w-auto",
           )}
         >
           {enviando
-            ? "Confirmando pedido…"
-            : `Confirmar pedido${
+            ? "Preparando el pago…"
+            : `Continuar a Stripe${
                 carrito.cargando
                   ? ""
                   : ` · ${formatPrice(carrito.totalCentimos)}`

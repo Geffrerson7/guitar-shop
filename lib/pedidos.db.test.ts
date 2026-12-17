@@ -1,6 +1,15 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type Stripe from "stripe";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { DatosCheckout } from "./validaciones/checkout";
 
 /*
@@ -16,6 +25,10 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   const sufijo = `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   let pedidos: typeof import("./pedidos");
   let prisma: (typeof import("./prisma"))["prisma"];
+  let stripe: (typeof import("./stripe"))["stripe"];
+  let POST: (typeof import("@/app/api/stripe/webhook/route"))["POST"];
+  let secreto: string;
+  const eventos: string[] = [];
   let n = 0;
 
   async function producto(stock: number, cambios: { activo?: boolean } = {}) {
@@ -67,10 +80,33 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   beforeAll(async () => {
     pedidos = await import("./pedidos");
     ({ prisma } = await import("./prisma"));
+    ({ stripe } = await import("./stripe"));
+    ({ POST } = await import("@/app/api/stripe/webhook/route"));
+    secreto = (await import("@/env")).env.STRIPE_WEBHOOK_SECRET;
+  });
+
+  function sesionAbierta(id: string) {
+    return {
+      id,
+      livemode: false,
+      status: "open",
+      url: `https://checkout.stripe.com/c/pay/${id}`,
+    } as Stripe.Response<Stripe.Checkout.Session>;
+  }
+
+  beforeEach(() => {
+    vi.spyOn(stripe.checkout.sessions, "create").mockImplementation(
+      async (parametros) =>
+        sesionAbierta(`cs_test_${parametros?.client_reference_id}`),
+    );
+    vi.spyOn(stripe.checkout.sessions, "retrieve").mockImplementation(
+      async (id) => sesionAbierta(id),
+    );
   });
 
   afterAll(async () => {
     if (!prisma) return;
+    await prisma.eventoStripe.deleteMany({ where: { id: { in: eventos } } });
     await prisma.pedido.deleteMany({
       where: { email: `ana+${sufijo}@example.com` },
     });
@@ -98,7 +134,9 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
       include: { lineas: { orderBy: { productoId: "asc" } } },
     });
     expect(pedido).toMatchObject({
-      estado: "confirmado",
+      estado: "pendiente",
+      stripeSessionId: `cs_test_${resultado.codigo}`,
+      pagadoEn: null,
       totalCentimos: 3 * 125_000,
       nombre: "Ana López",
       telefono: null,
@@ -114,6 +152,15 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
       expect.objectContaining({ productoId: b.id, cantidad: 1 }),
     ]);
     expect([await stockDe(a.id), await stockDe(b.id)]).toEqual([1, 0]);
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowed_payment_method_types: ["card"],
+        customer_email: `ana+${sufijo}@example.com`,
+        client_reference_id: resultado.codigo,
+        metadata: { codigo: resultado.codigo },
+      }),
+      { idempotencyKey: `checkout-${resultado.codigo}` },
+    );
   });
 
   it("el pedido no cambia si después cambia el producto", async () => {
@@ -219,7 +266,7 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   });
 
   it("reenviar con la misma clave devuelve el mismo pedido", async () => {
-    const a = await producto(5);
+    const a = await producto(1);
     const clave = randomUUID();
     const antes = await pedidosDePrueba();
 
@@ -235,12 +282,13 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     expect(primero.ok && segundo.ok && segundo.codigo).toBe(
       primero.ok && primero.codigo,
     );
-    expect(await stockDe(a.id)).toBe(4);
+    expect(await stockDe(a.id)).toBe(0);
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
     expect(await pedidosDePrueba()).toBe(antes + 1);
   });
 
   it("dos envíos simultáneos con la misma clave crean un solo pedido", async () => {
-    const a = await producto(5);
+    const a = await producto(1);
     const clave = randomUUID();
     const antes = await pedidosDePrueba();
 
@@ -253,7 +301,8 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     expect(resultados.every((r) => r.ok)).toBe(true);
     const codigos = new Set(resultados.map((r) => r.ok && r.codigo));
     expect(codigos.size).toBe(1);
-    expect(await stockDe(a.id)).toBe(4);
+    expect(await stockDe(a.id)).toBe(0);
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
     expect(await pedidosDePrueba()).toBe(antes + 1);
   });
 
@@ -272,5 +321,130 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     expect(
       await pedidos.getPedidoPorCodigo("VM-0000-0000-0000-0000"),
     ).toBeNull();
+  });
+
+  it("si Stripe falla, deshace el pedido y devuelve el stock", async () => {
+    const a = await producto(1);
+    const antes = await pedidosDePrueba();
+    const intento = datos([{ productoId: a.id, cantidad: 1 }]);
+    vi.mocked(stripe.checkout.sessions.create).mockRejectedValueOnce(
+      new Error("Stripe no disponible"),
+    );
+
+    await expect(pedidos.crearPedido(intento)).rejects.toThrow();
+    expect(await stockDe(a.id)).toBe(1);
+    expect(await pedidosDePrueba()).toBe(antes);
+    await expect(pedidos.crearPedido(intento)).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
+  async function pedidoPendiente() {
+    const pieza = await producto(1);
+    const resultado = await pedidos.crearPedido(
+      datos([{ productoId: pieza.id, cantidad: 1 }]),
+    );
+    if (!resultado.ok) throw new Error("El pedido debería haberse creado");
+    return { codigo: resultado.codigo, productoId: pieza.id };
+  }
+
+  function eventoFirmado(
+    codigo: string,
+    tipo: "completed" | "expired",
+    datosSesion = {},
+    firmaValida = true,
+  ) {
+    const id = `evt_${randomUUID()}`;
+    eventos.push(id);
+    const payload = JSON.stringify({
+      id,
+      created: Math.floor(Date.now() / 1_000),
+      type: `checkout.session.${tipo}`,
+      livemode: false,
+      data: {
+        object: {
+          id: `cs_test_${codigo}`,
+          livemode: false,
+          client_reference_id: codigo,
+          metadata: { codigo },
+          amount_total: 125_000,
+          currency: "eur",
+          payment_status: tipo === "completed" ? "paid" : "unpaid",
+          ...datosSesion,
+        },
+      },
+    });
+    const firma = stripe.webhooks.generateTestHeaderString({
+      payload,
+      secret: firmaValida ? secreto : "whsec_invalido",
+    });
+    return {
+      id,
+      enviar: () =>
+        POST(
+          new Request("http://localhost/api/stripe/webhook", {
+            method: "POST",
+            headers: { "stripe-signature": firma },
+            body: payload,
+          }),
+        ),
+    };
+  }
+
+  it("rechaza firmas inválidas y no confirma importes, monedas ni sesiones que no coinciden", async () => {
+    const { codigo, productoId } = await pedidoPendiente();
+    const invalido = eventoFirmado(codigo, "completed", {}, false);
+    expect((await invalido.enviar()).status).toBe(400);
+    expect(
+      await prisma.eventoStripe.findUnique({ where: { id: invalido.id } }),
+    ).toBeNull();
+    const incidente = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const cambios of [
+      { amount_total: 1 },
+      { currency: "usd" },
+      { payment_status: "unpaid" },
+      { id: "cs_test_otra" },
+    ]) {
+      expect(
+        (await eventoFirmado(codigo, "completed", cambios).enviar()).status,
+      ).toBe(200);
+    }
+    expect(incidente).toHaveBeenCalledTimes(2);
+    expect(await pedidos.getPedidoPorCodigo(codigo)).toMatchObject({
+      estado: "pendiente",
+      pagadoEn: null,
+    });
+    expect(await stockDe(productoId)).toBe(0);
+  });
+
+  it("confirma una sola vez y un expired tardío no devuelve el stock", async () => {
+    const { codigo, productoId } = await pedidoPendiente();
+    const pago = eventoFirmado(codigo, "completed");
+    const resultados = await Promise.all([pago.enviar(), pago.enviar()]);
+    expect(resultados.map(({ status }) => status)).toEqual([200, 200]);
+    const antes = await pedidos.getPedidoPorCodigo(codigo);
+    expect(antes).toMatchObject({
+      estado: "confirmado",
+      pagadoEn: expect.any(Date),
+    });
+    expect(await prisma.eventoStripe.count({ where: { id: pago.id } })).toBe(1);
+    expect((await eventoFirmado(codigo, "expired").enviar()).status).toBe(200);
+    expect(await pedidos.getPedidoPorCodigo(codigo)).toEqual(antes);
+    expect(await stockDe(productoId)).toBe(0);
+  });
+
+  it("devuelve el stock una sola vez al caducar, aunque llegue más de un evento", async () => {
+    const { codigo, productoId } = await pedidoPendiente();
+    const caducado = eventoFirmado(codigo, "expired");
+    const otro = eventoFirmado(codigo, "expired");
+    const respuestas = await Promise.all([caducado.enviar(), otro.enviar()]);
+    expect(respuestas.map(({ status }) => status)).toEqual([200, 200]);
+    expect((await caducado.enviar()).status).toBe(200);
+    expect(await stockDe(productoId)).toBe(1);
+    expect(await pedidos.getPedidoPorCodigo(codigo)).toMatchObject({
+      estado: "cancelado",
+      caducadoEn: expect.any(Date),
+      pagadoEn: null,
+    });
   });
 });

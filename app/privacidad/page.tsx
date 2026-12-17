@@ -5,7 +5,7 @@ import { pageMetadata } from "@/lib/seo";
 /*
  * Aviso de privacidad (Fase 11). Lo enlaza el consentimiento del checkout.
  * Describe exactamente lo que hace el código: qué se recoge (lib/validaciones/
- * checkout.ts), dónde se guarda y a quién no se envía.
+ * checkout.ts), dónde se guarda y qué proveedores lo reciben.
  */
 export const metadata = pageMetadata({
   title: "Privacidad",
@@ -36,9 +36,10 @@ export default function Privacidad() {
               Una tienda de demostración
             </h2>
             <p className={parrafo}>
-              Voltio &amp; Madera es un proyecto de portafolio. El pago es
-              simulado: no se realiza ningún cargo y no se pide ningún dato de
-              pago, ni real ni ficticio.
+              Voltio &amp; Madera es un proyecto de portafolio. Stripe Checkout
+              funciona en modo test y no realiza ningún cargo. Introduce solo
+              datos de tarjeta de prueba en la página de Stripe. Voltio &amp;
+              Madera no recibe, procesa ni guarda datos de tarjeta.
             </p>
           </section>
 
@@ -70,9 +71,9 @@ export default function Privacidad() {
             </h2>
             <p className={parrafo}>
               Para tramitar y enviar tu pedido y para escribirte sobre él. No
-              los usamos para publicidad, no los vendemos y no los cedemos. La
-              base para tratarlos es tu consentimiento, que das al confirmar el
-              pedido y puedes retirar cuando quieras.
+              los usamos para publicidad ni los vendemos. La base para tratarlos
+              es tu consentimiento, que das al confirmar el pedido y puedes
+              retirar cuando quieras.
             </p>
           </section>
 
@@ -81,9 +82,7 @@ export default function Privacidad() {
               Dónde se guardan
             </h2>
             <p className={parrafo}>
-              Los datos no salen de la infraestructura del proyecto ni se envían
-              a servicios de terceros. Esa infraestructura la prestan dos
-              proveedores:
+              Estos proveedores actúan como encargados del tratamiento:
             </p>
             <ul className={lista}>
               <li>
@@ -94,6 +93,12 @@ export default function Privacidad() {
                 <strong className="font-medium text-ink">Neon</strong>, que
                 aloja la base de datos PostgreSQL donde se guarda el pedido, en
                 su región de la Unión Europea (AWS Europe, Fráncfort).
+              </li>
+              <li>
+                <strong className="font-medium text-ink">Stripe</strong> recibe
+                tu email, el código de pedido y sus líneas (productos,
+                cantidades y precios) para tramitar y verificar el pago de
+                prueba. No le enviamos tu nombre, dirección ni teléfono.
               </li>
             </ul>
           </section>
