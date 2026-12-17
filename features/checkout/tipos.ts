@@ -35,6 +35,12 @@ export type EstadoCheckout =
   | { estado: "error-campos"; errores: ErroresCheckout }
   | { estado: "error-stock"; problemas: ProblemaLinea[] }
   | { estado: "error"; mensaje: string }
-  | { estado: "ok"; codigo: string };
+  | { estado: "ok"; codigo: string; urlPago: string | null };
 
 export const ESTADO_INICIAL: EstadoCheckout = { estado: "inicial" };
+
+export const AVISO_PAGO =
+  "Pago de prueba con Stripe — no se realiza ningún cargo.";
+export const TARJETA_PRUEBA =
+  "Usa la tarjeta 4242 4242 4242 4242, cualquier fecha futura y cualquier CVC.";
+export const CLAVE_PAGO = "voltio-madera:pago-pendiente:v1";

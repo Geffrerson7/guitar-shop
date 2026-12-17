@@ -6,7 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 vi.stubEnv("DATABASE_URL", "postgresql://u:p@localhost:5432/db");
 const { parseEnv } = await import("./env");
 
-const valido = { DATABASE_URL: "postgresql://u:p@localhost:5432/db" };
+const valido = {
+  DATABASE_URL: "postgresql://u:p@localhost:5432/db",
+  STRIPE_SECRET_KEY: "sk_test_prueba",
+  STRIPE_WEBHOOK_SECRET: "whsec_prueba",
+};
 
 describe("parseEnv", () => {
   it("acepta un entorno mínimo válido", () => {
@@ -15,6 +19,7 @@ describe("parseEnv", () => {
 
   it("acepta las cadenas agrupada y directa de Neon", () => {
     const env = parseEnv({
+      ...valido,
       DATABASE_URL:
         "postgresql://u:p@ep-x-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require",
       DIRECT_URL:
@@ -44,4 +49,22 @@ describe("parseEnv", () => {
       /SITE_URL/,
     );
   });
+
+  it.each(["sk_live_prueba", "sk_test_", "", undefined])(
+    "rechaza una clave secreta real, incompleta o ausente (%s)",
+    (STRIPE_SECRET_KEY) => {
+      expect(() => parseEnv({ ...valido, STRIPE_SECRET_KEY })).toThrow(
+        /STRIPE_SECRET_KEY/,
+      );
+    },
+  );
+
+  it.each(["sk_test_prueba", "whsec_", "", undefined])(
+    "rechaza un secreto de firma incorrecto o ausente (%s)",
+    (STRIPE_WEBHOOK_SECRET) => {
+      expect(() => parseEnv({ ...valido, STRIPE_WEBHOOK_SECRET })).toThrow(
+        /STRIPE_WEBHOOK_SECRET/,
+      );
+    },
+  );
 });

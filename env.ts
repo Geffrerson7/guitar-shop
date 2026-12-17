@@ -31,6 +31,12 @@ const schema = z.object({
   DIRECT_URL: postgresUrl.optional(),
   /** URL pública del sitio. Opcional (ver lib/site.ts). */
   SITE_URL: z.url({ protocol: /^https?$/ }).optional(),
+  STRIPE_SECRET_KEY: z.string().regex(/^sk_test_[A-Za-z0-9]+$/, {
+    error: "debe ser una clave de Stripe en modo test (sk_test_…)",
+  }),
+  STRIPE_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9]+$/, {
+    error: "debe ser el secreto de firma del webhook (whsec_…)",
+  }),
 });
 
 export type Env = z.infer<typeof schema>;

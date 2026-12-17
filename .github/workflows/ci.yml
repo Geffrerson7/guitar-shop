@@ -25,6 +25,12 @@ jobs:
       # Base de datos del servicio `postgres` (Fase 8): la usan las pruebas de
       # integración de la capa de datos, el build (prerender) y las E2E.
       DATABASE_URL: postgresql://guitarshop:guitarshop@localhost:5432/guitarshop
+      SITE_URL: http://localhost:3100
+      # Secreto ficticio: la E2E firma eventos localmente para su propio servidor.
+      STRIPE_WEBHOOK_SECRET: whsec_ci
+      # Los PR de forks no reciben secrets: ejecutan toda la suite offline.
+      STRIPE_SECRET_KEY: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'sk_test_ciOffline' || secrets.STRIPE_SECRET_KEY }}
+      STRIPE_E2E: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '0' || '1' }}
 
     # Misma versión mayor que docker-compose.yml.
     services:

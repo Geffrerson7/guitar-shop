@@ -10,6 +10,10 @@ try {
   // Sin .env: las pruebas que necesitan PostgreSQL se omiten.
 }
 
+// Vitest firma eventos localmente y simula las llamadas salientes a Stripe.
+process.env.STRIPE_SECRET_KEY ??= "sk_test_vitest";
+process.env.STRIPE_WEBHOOK_SECRET ??= "whsec_vitest";
+
 /*
  * Pruebas unitarias: utilidades, capa de datos y componentes síncronos.
  * Los Server Components asíncronos (las páginas) se prueban de extremo a
