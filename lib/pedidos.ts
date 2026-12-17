@@ -8,11 +8,11 @@ import {
   type ProductoPedido,
 } from "@/lib/pedidos-calculo";
 import { prisma } from "@/lib/prisma";
+import { crearSesionCheckout, stripe, urlCheckout } from "@/lib/stripe";
 import type { DatosCheckout } from "@/lib/validaciones/checkout";
 
 /*
- * Registro de pedidos (Fase 11). Único módulo que escribe pedidos y descuenta
- * stock.
+ * Registro de pedidos y reserva de stock para Stripe Checkout.
  *
  * Creación en **una transacción**:
  *   1. `SELECT … FOR UPDATE` de los productos, en orden de id. Bloquea sus
@@ -23,7 +23,9 @@ import type { DatosCheckout } from "@/lib/validaciones/checkout";
  *      datos, nunca del cliente.
  *   3. Descuento de stock y creación del pedido con sus líneas (nombre, marca
  *      y precio copiados).
- * Si algo falla, no queda nada: ni pedido ni stock descontado.
+ *   4. Se guarda la sesión antes de confirmar la transacción. Si Stripe falla,
+ *      no queda stock retenido por un pedido sin sesión. La URL solo se
+ *      entrega tras el commit.
  *
  * Idempotencia: el formulario manda una clave única por intento. Un reenvío
  * con la misma clave devuelve el pedido existente; si dos envíos llegan a la
@@ -39,6 +41,7 @@ export type ResultadoPedido =
       productoIds: number[];
       /** `true` si la clave ya se había usado: no se ha creado nada nuevo. */
       repetido: boolean;
+      urlPago: string | null;
     }
   | { ok: false; problemas: ProblemaLinea[] };
 
@@ -49,18 +52,33 @@ class LineasNoDisponibles extends Error {
   }
 }
 
-/**
- * Estado con el que nace un pedido. Con el pago simulado no hay nada que
- * esperar: se confirma al crearse. `pendiente` queda para un pago que se
- * confirma después (Fase 11B).
- */
-const ESTADO_INICIAL: EstadoPedido = "confirmado";
-
 async function pedidoPorClave(clave: string) {
   return prisma.pedido.findUnique({
     where: { claveIdempotencia: clave },
-    select: { codigo: true, lineas: { select: { productoId: true } } },
+    select: {
+      codigo: true,
+      estado: true,
+      stripeSessionId: true,
+      lineas: { select: { productoId: true } },
+    },
   });
+}
+
+async function reutilizarPedido(
+  pedido: NonNullable<Awaited<ReturnType<typeof pedidoPorClave>>>,
+): Promise<ResultadoPedido> {
+  return {
+    ok: true,
+    codigo: pedido.codigo,
+    productoIds: pedido.lineas.map((l) => l.productoId),
+    repetido: true,
+    urlPago:
+      pedido.estado === "pendiente" && pedido.stripeSessionId
+        ? urlCheckout(
+            await stripe.checkout.sessions.retrieve(pedido.stripeSessionId),
+          )
+        : null,
+  };
 }
 
 function esViolacionDeUnicidad(error: unknown): boolean {
@@ -75,71 +93,73 @@ export async function crearPedido(
   ahora: Date = new Date(),
 ): Promise<ResultadoPedido> {
   const existente = await pedidoPorClave(datos.claveIdempotencia);
-  if (existente) {
-    return {
-      ok: true,
-      codigo: existente.codigo,
-      productoIds: existente.lineas.map((l) => l.productoId),
-      repetido: true,
-    };
-  }
+  if (existente) return reutilizarPedido(existente);
 
   const ids = [...new Set(datos.lineas.map((l) => l.productoId))].sort(
     (a, b) => a - b,
   );
 
   try {
-    const codigo = await prisma.$transaction(async (tx) => {
-      const productos = await tx.$queryRaw<ProductoPedido[]>`
+    const nuevo = await prisma.$transaction(
+      async (tx) => {
+        const productos = await tx.$queryRaw<ProductoPedido[]>`
         SELECT "id", "nombre", "marca", "precioCentimos", "stock", "activo"
         FROM "Producto"
         WHERE "id" IN (${Prisma.join(ids)})
         ORDER BY "id"
         FOR UPDATE`;
 
-      const calculo = calcularPedido(datos.lineas, productos);
-      if (!calculo.ok) throw new LineasNoDisponibles(calculo.problemas);
+        const calculo = calcularPedido(datos.lineas, productos);
+        if (!calculo.ok) throw new LineasNoDisponibles(calculo.problemas);
 
-      for (const item of calculo.items) {
-        await tx.producto.update({
-          where: { id: item.productoId },
-          data: { stock: { decrement: item.cantidad } },
-          select: { id: true },
+        for (const item of calculo.items) {
+          await tx.producto.update({
+            where: { id: item.productoId },
+            data: { stock: { decrement: item.cantidad } },
+            select: { id: true },
+          });
+        }
+
+        const pedido = await tx.pedido.create({
+          data: {
+            codigo: generarCodigoPedido(),
+            claveIdempotencia: datos.claveIdempotencia,
+            estado: "pendiente",
+            ...datos.contacto,
+            telefono: datos.contacto.telefono ?? null,
+            totalCentimos: calculo.totalCentimos,
+            consentimientoEn: ahora,
+            lineas: { create: calculo.items },
+          },
+          select: { id: true, codigo: true, email: true },
         });
-      }
+        const sesion = await crearSesionCheckout(
+          pedido.codigo,
+          pedido.email,
+          calculo.items,
+        );
+        const urlPago = urlCheckout(sesion);
+        if (!urlPago) throw new Error("Sesión de Stripe no utilizable");
 
-      const pedido = await tx.pedido.create({
-        data: {
-          codigo: generarCodigoPedido(),
-          claveIdempotencia: datos.claveIdempotencia,
-          estado: ESTADO_INICIAL,
-          ...datos.contacto,
-          telefono: datos.contacto.telefono ?? null,
-          totalCentimos: calculo.totalCentimos,
-          consentimientoEn: ahora,
-          lineas: { create: calculo.items },
-        },
-        select: { codigo: true },
-      });
-      return pedido.codigo;
-    });
+        await tx.pedido.update({
+          where: { id: pedido.id },
+          data: { stripeSessionId: sesion.id },
+        });
+        return { codigo: pedido.codigo, urlPago };
+      },
+      { timeout: 20_000 },
+    );
 
-    return { ok: true, codigo, productoIds: ids, repetido: false };
+    return { ok: true, ...nuevo, productoIds: ids, repetido: false };
   } catch (error) {
+    // Un envío con la misma clave puede haber reservado la última unidad
+    // mientras este esperaba el bloqueo de stock.
+    if (error instanceof LineasNoDisponibles || esViolacionDeUnicidad(error)) {
+      const ganador = await pedidoPorClave(datos.claveIdempotencia);
+      if (ganador) return reutilizarPedido(ganador);
+    }
     if (error instanceof LineasNoDisponibles) {
       return { ok: false, problemas: error.problemas };
-    }
-    if (esViolacionDeUnicidad(error)) {
-      // Otro envío con la misma clave ganó la carrera.
-      const ganador = await pedidoPorClave(datos.claveIdempotencia);
-      if (ganador) {
-        return {
-          ok: true,
-          codigo: ganador.codigo,
-          productoIds: ganador.lineas.map((l) => l.productoId),
-          repetido: true,
-        };
-      }
     }
     throw error;
   }

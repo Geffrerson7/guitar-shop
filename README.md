@@ -2,11 +2,11 @@
 
 A boutique guitar storefront built with Next.js (App Router) and TypeScript.
 It has a catalog with search and filters, a product detail view, a persistent
-guest cart, a simulated checkout that records orders, and the usual static
+guest cart, a Stripe test-mode checkout that records orders, and the usual static
 pages (home, about, contact, privacy, 404). The storefront brand is **Voltio & Madera**.
 
 The project is evolving into a portfolio e-commerce platform (database, cart,
-simulated checkout, admin panel). The roadmap lives in
+checkout, admin panel). The roadmap lives in
 [`docs/AUDITORIA_TECNICA.md`](docs/AUDITORIA_TECNICA.md).
 
 The interface copy is in Spanish; the codebase and its tooling are documented in
@@ -34,6 +34,7 @@ English.
 - pnpm `>=10` — **this project uses pnpm**; `package-lock.json` and `yarn.lock`
   are git-ignored on purpose
 - Docker (for the local PostgreSQL in `docker-compose.yml`)
+- A Stripe sandbox and the Stripe CLI for local checkout and webhook testing.
 
 ## Getting started
 
@@ -43,8 +44,19 @@ pnpm install            # also runs `prisma generate`
 pnpm db:up              # docker compose up -d --wait (PostgreSQL 18)
 pnpm db:migrate         # prisma migrate dev: applies prisma/migrations
 pnpm db:seed            # 12 products and 4 categories (idempotent)
-pnpm dev
 ```
+
+For checkout, copy a sandbox secret key (`sk_test_…`) to `.env` as
+`STRIPE_SECRET_KEY`. Keep this listener running in a separate terminal:
+
+```bash
+stripe login
+stripe listen --events checkout.session.completed,checkout.session.expired --forward-to localhost:3000/api/stripe/webhook
+```
+
+Copy the `whsec_…` printed by the listener to `.env` as `STRIPE_WEBHOOK_SECRET`
+(`stripe listen --print-secret` also prints it), then run `pnpm dev`. Leave
+`SITE_URL` unset in local development unless using a different host or port.
 
 The dev server runs on `http://localhost:3000`. `pnpm build` also needs the
 database: the catalog and product pages are prerendered from it.
@@ -56,11 +68,13 @@ database: the catalog and product pages are prerendered from it.
 one is missing or malformed. Copy `.env.example` to `.env` (git-ignored); the
 Prisma CLI reads `.env` too.
 
-| Variable       | Purpose                                                                                                                                                                                                                                                                                                                                                     |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL` | **Required.** PostgreSQL URL used by the running app. Locally, the Docker database. On Neon, the **pooled** string (`-pooler` host): serverless functions open many short connections.                                                                                                                                                                      |
-| `DIRECT_URL`   | Optional. Direct (non-pooled) Neon string for `prisma migrate`. When unset, migrations use `DATABASE_URL`.                                                                                                                                                                                                                                                  |
-| `SITE_URL`     | Public URL of the site, without trailing slash. Used for canonical URLs, Open Graph, `sitemap.xml`, `robots.txt` and JSON-LD. Falls back to `VERCEL_PROJECT_PRODUCTION_URL` and then to `http://localhost:3000`. Set it **at build time and at runtime**: static pages read it during the build, dynamic responses (such as a product 404) at request time. |
+| Variable                | Purpose                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`          | **Required.** PostgreSQL URL used by the running app. Locally, the Docker database. On Neon, the **pooled** string (`-pooler` host): serverless functions open many short connections.                                                                                                                                                                      |
+| `DIRECT_URL`            | Optional. Direct (non-pooled) Neon string for `prisma migrate`. When unset, migrations use `DATABASE_URL`.                                                                                                                                                                                                                                                  |
+| `SITE_URL`              | Public URL of the site, without trailing slash. Used for canonical URLs, Open Graph, `sitemap.xml`, `robots.txt` and JSON-LD. Falls back to `VERCEL_PROJECT_PRODUCTION_URL` and then to `http://localhost:3000`. Set it **at build time and at runtime**: static pages read it during the build, dynamic responses (such as a product 404) at request time. |
+| `STRIPE_SECRET_KEY`     | **Required.** Sandbox secret key (`sk_test_…`). Live keys are rejected at startup.                                                                                                                                                                                                                                                                          |
+| `STRIPE_WEBHOOK_SECRET` | **Required.** Signing secret (`whsec_…`) for this endpoint and environment.                                                                                                                                                                                                                                                                                 |
 
 ## Scripts
 
@@ -84,16 +98,16 @@ Prisma CLI reads `.env` too.
 
 ## Testing
 
-| Layer         | Tool                                        | What it covers                                                                                                                                        | Where                              |
-| ------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Unit          | Vitest + Testing Library (jsdom)            | Utilities, env validation, data layer (Prisma mocked), site URL, SEO, JSON-LD, client components                                                      | `**/*.test.ts(x)` next to the code |
-| Integration   | Vitest against PostgreSQL                   | Data layer on the seeded database: products, unknown id, inactive product, categories, catalog search (accents, filters, pagination, order)           | `lib/guitarras.db.test.ts`         |
-| Integration   | Vitest against PostgreSQL                   | Order transaction: copied prices, stock decrement, insufficient stock and inactive products roll back, last unit raced by two orders, idempotency key | `lib/pedidos.db.test.ts`           |
-| End to end    | Playwright (desktop and mobile Chrome)      | Catalog, product 200/404, unknown route 404, no-JS rendering, reduced motion, `robots.txt` and `sitemap.xml`                                          | `e2e/smoke.spec.ts`                |
-| End to end    | Playwright                                  | Catalog search, filters, order, pagination, Back button, shareable URLs, invalid params, no-JS form, footer links                                     | `e2e/catalogo.spec.ts`             |
-| End to end    | Playwright                                  | Cart: add from the detail, change, remove, stock limit, reload, reopen the browser, second tab, tampered `localStorage`, `/api/carrito`               | `e2e/carrito.spec.ts`              |
-| End to end    | Playwright                                  | Checkout: catalog → cart → checkout → confirmation by keyboard, field errors and focus, tampered price and stock, double submit, noindex, 404         | `e2e/checkout.spec.ts`             |
-| Accessibility | axe (`@axe-core/playwright`), WCAG 2.2 A/AA | The public routes plus filtered, paginated and empty catalog states; fails on any serious or critical violation                                       | `e2e/a11y.spec.ts`                 |
+| Layer         | Tool                                        | What it covers                                                                                                                                               | Where                              |
+| ------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| Unit          | Vitest + Testing Library (jsdom)            | Utilities, env validation, data layer (Prisma mocked), site URL, SEO, JSON-LD, client components                                                             | `**/*.test.ts(x)` next to the code |
+| Integration   | Vitest against PostgreSQL                   | Data layer on the seeded database: products, unknown id, inactive product, categories, catalog search (accents, filters, pagination, order)                  | `lib/guitarras.db.test.ts`         |
+| Integration   | Vitest against PostgreSQL                   | Order transaction: copied prices, stock decrement, insufficient stock and inactive products roll back, last unit raced by two orders, idempotency key        | `lib/pedidos.db.test.ts`           |
+| End to end    | Playwright (desktop and mobile Chrome)      | Catalog, product 200/404, unknown route 404, no-JS rendering, reduced motion, `robots.txt` and `sitemap.xml`                                                 | `e2e/smoke.spec.ts`                |
+| End to end    | Playwright                                  | Catalog search, filters, order, pagination, Back button, shareable URLs, invalid params, no-JS form, footer links                                            | `e2e/catalogo.spec.ts`             |
+| End to end    | Playwright                                  | Cart: add from the detail, change, remove, stock limit, reload, reopen the browser, second tab, tampered `localStorage`, `/api/carrito`                      | `e2e/carrito.spec.ts`              |
+| End to end    | Playwright                                  | Checkout: keyboard flow to hosted Stripe, pending state before signed webhook, confirmation, field errors and focus, tampered price and stock, double submit | `e2e/checkout.spec.ts`             |
+| Accessibility | axe (`@axe-core/playwright`), WCAG 2.2 A/AA | The public routes plus filtered, paginated and empty catalog states; fails on any serious or critical violation                                              | `e2e/a11y.spec.ts`                 |
 
 The integration tests need `DATABASE_URL` (from `.env` or the environment) and
 a seeded database; they are skipped when it is not set. Their auxiliary rows
@@ -115,6 +129,24 @@ cannot render them. Playwright runs against `next start`, not the dev server:
 pnpm exec playwright install chromium   # once
 pnpm build && pnpm test:e2e
 ```
+
+Playwright creates real sessions in the Stripe sandbox and intercepts the
+browser navigation to assert the Stripe URL. It signs a local webhook to test
+the return and confirmation. Use a sandbox key and a test database; the app
+and Playwright must use the same webhook secret. Set `STRIPE_E2E=0` to run the
+browser tests that don't create sessions. The Vitest webhook integration
+tests use signed fixtures and don't contact Stripe.
+
+### Manual test in Stripe Checkout
+
+With `stripe listen` running, create a fresh order for each scenario. Use any
+future expiry date and any three-digit CVC:
+
+| Card                  | Expected result                                                                                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `4242 4242 4242 4242` | Stripe returns to the order. It shows **Pago en proceso** if the webhook is delayed, then **Pago de prueba confirmado** after refreshing. The cart clears on confirmation.             |
+| `4000 0000 0000 9995` | Stripe declines the payment and lets you retry. Stock stays reserved until `checkout.session.expired`; after about 30 minutes the order shows **Pago caducado** and stock is restored. |
+| `4000 0025 0000 3155` | Complete the 3D Secure challenge on Stripe. The signed completion webhook confirms the order.                                                                                          |
 
 Purely decorative text (`aria-hidden`, exempt from contrast under WCAG 1.4.3)
 is marked with `data-decorativo` and skipped by the axe audit.
@@ -138,6 +170,11 @@ On failure, the Playwright report and traces are uploaded as an artifact. The
 workflow pins pnpm `12.18.0` because `package.json` does not declare
 `packageManager`; keep both aligned.
 
+Set `STRIPE_SECRET_KEY` as a GitHub Actions repository secret with a sandbox
+key. The workflow supplies its own webhook signing secret for local fixtures.
+Fork PRs run the offline checks; jobs with the sandbox secret also verify
+the hosted Stripe redirect.
+
 ## Project structure
 
 ```text
@@ -150,6 +187,7 @@ workflow pins pnpm `12.18.0` because `package.json` does not declare
 │   ├── producto/[id]/       # /producto/:id (+ its own not-found.tsx)
 │   ├── carrito/             # /carrito (noindex)
 │   ├── api/carrito/         # GET /api/carrito?ids= — live product data for the cart
+│   ├── api/stripe/webhook/  # Signed Checkout events
 │   ├── checkout/            # /checkout (noindex) + actions.ts (Server Action)
 │   ├── pedido/[codigo]/     # /pedido/:codigo — order confirmation (noindex, dynamic)
 │   ├── privacidad/          # /privacidad — privacy notice
@@ -313,11 +351,16 @@ can run in the browser.
   order. The action is rate limited per IP (5 valid submissions per 10 minutes,
   in memory). After a new order it calls `updateTag("producto:<id>")` so the
   detail shows the new stock right away. The public order code is 80 random
-  bits (`VM-XXXX-XXXX-XXXX-XXXX`, Crockford alphabet), not sequential. With the
-  simulated payment, orders are created `confirmado`; states are `pendiente`,
-  `confirmado`, `enviado` and `cancelado` (managed from the panel in Phase
-  13). Only name, email, optional phone and shipping address are collected,
-  with explicit consent; nothing is sent to third parties.
+  bits (`VM-XXXX-XXXX-XXXX-XXXX`, Crockford alphabet), not sequential.
+- **Stripe Checkout (Phase 11B):** orders start `pendiente`. The reservation
+  commits once Stripe has returned a usable test session and its ID is saved.
+  The session expires after approximately 30 minutes (plus 15 seconds for
+  the API round trip). The signed webhook checks the session, amount and
+  currency, then confirms a paid order or cancels an expired one and restores
+  stock. Event IDs and the guarded state transition are saved atomically.
+  The return URL reads the database; it cannot confirm the payment. Stripe
+  receives the buyer's email, order code and order lines. Card details are
+  entered on Stripe's hosted page.
 - **URLs:** `/producto/[id]` stays (the Phase 6 smoke tests pin it). Every
   product already has a unique `slug`, ready for a later move to
   `/producto/[slug]` with permanent redirects.
@@ -357,6 +400,15 @@ It is provisional, so the app avoids platform-only APIs: `pnpm build` +
 Managed PostgreSQL is **Neon**: set `DATABASE_URL` to the pooled connection
 string and `DIRECT_URL` to the direct one, then run `pnpm db:deploy` (and
 `pnpm db:seed` on a fresh database). Local development never needs Neon.
+
+Use separate Stripe sandboxes for Vercel Preview and Production. Set the
+appropriate `STRIPE_SECRET_KEY` in each environment. Register
+`https://<environment-domain>/api/stripe/webhook` in the matching sandbox
+for `checkout.session.completed` and `checkout.session.expired`, and use
+that endpoint's signing secret as `STRIPE_WEBHOOK_SECRET`. Use a reachable
+preview domain tied to the correct environment and database: if Deployment
+Protection blocks the endpoint, configure access for Stripe before testing.
+Apply the Stripe migration with `pnpm db:deploy` before serving requests.
 
 ## Images
 
