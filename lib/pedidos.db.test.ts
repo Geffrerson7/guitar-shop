@@ -23,7 +23,7 @@ const hayBaseDeDatos = Boolean(process.env.DATABASE_URL);
 
 describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   const sufijo = `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  let pedidos: typeof import("./pedidos");
+  let pedidos: typeof import("@/services/checkout");
   let prisma: (typeof import("./prisma"))["prisma"];
   let stripe: (typeof import("./stripe"))["stripe"];
   let POST: (typeof import("@/app/api/stripe/webhook/route"))["POST"];
@@ -79,7 +79,7 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   }
 
   beforeAll(async () => {
-    pedidos = await import("./pedidos");
+    pedidos = await import("@/services/checkout");
     ({ prisma } = await import("./prisma"));
     ({ stripe } = await import("./stripe"));
     ({ POST } = await import("@/app/api/stripe/webhook/route"));

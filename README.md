@@ -211,6 +211,7 @@ the hosted Stripe redirect.
 ├── features/carrito/        # Cart: reducer, localStorage format, store, provider, totals
 ├── types/checkout.ts        # Form ↔ Server Action contract
 ├── services/checkout.ts     # Checkout orchestration
+├── repositories/pedidos.repository.ts # Order reads and payment events
 ├── generated/prisma/        # Prisma Client (git-ignored, `prisma generate`)
 ├── hooks/                   # Client hooks (useReveal)
 ├── lib/                     # Catalog data, Prisma client, validators, fonts, site URL, SEO
