@@ -81,7 +81,7 @@ export async function limpiarPedidos(email: string): Promise<void> {
        FROM (
          SELECT i."productoId", SUM(i."cantidad")::int AS "unidades"
          FROM "PedidoItem" i JOIN "Pedido" o ON o."id" = i."pedidoId"
-          WHERE o."email" = $1 AND o."caducadoEn" IS NULL
+          WHERE o."email" = $1 AND o."estado" <> 'cancelado'
          GROUP BY i."productoId"
        ) l
        WHERE p."id" = l."productoId"`,

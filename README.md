@@ -210,8 +210,8 @@ the hosted Stripe redirect.
 │   └── ui/                  # Container, Button, PageTitle and shared styles
 ├── features/carrito/        # Cart: reducer, localStorage format, store, provider, totals
 ├── types/checkout.ts        # Form ↔ Server Action contract
-├── services/checkout.ts     # Checkout orchestration
-├── repositories/pedidos.repository.ts # Order reads and payment events
+├── services/checkout.ts     # Reservations, Stripe sessions and payment events
+├── repositories/pedidos.repository.ts # Short PostgreSQL transactions
 ├── generated/prisma/        # Prisma Client (git-ignored, `prisma generate`)
 ├── hooks/                   # Client hooks (useReveal)
 ├── lib/                     # Catalog data, Prisma client, validators, fonts, site URL, SEO
@@ -342,7 +342,8 @@ can run in the browser.
   quantities only) and the contact data to the `confirmarPedido` Server Action
   (`app/(tienda)/checkout/actions.ts`). Zod validates everything again on the server
   (`lib/validaciones/checkout.ts`; the browser only gets `autocomplete`, input
-  types and `required`). `lib/pedidos.ts` runs one transaction:
+  types and `required`). `reservarPedidoPendiente` (`repositories/pedidos.repository.ts`)
+  runs a short transaction:
   `SELECT … FOR UPDATE` of the products in id order, a pure check of stock and
   `activo` plus the total from database prices (`lib/pedidos-calculo.ts`), the
   stock decrement and the order with its lines (name, brand and unit price are
@@ -355,7 +356,11 @@ can run in the browser.
   detail shows the new stock right away. The public order code is 80 random
   bits (`VM-XXXX-XXXX-XXXX-XXXX`, Crockford alphabet), not sequential.
 - **Stripe Checkout (Phase 11B):** orders start `pendiente`. The reservation
-  commits once Stripe has returned a usable test session and its ID is saved.
+  commits **before** `services/checkout.ts` calls Stripe. No row locks are held
+  during the network request. A guarded update saves the session ID before
+  returning the URL. Retries reuse the session. If creation fails, a second
+  transaction cancels the unlinked order and restores stock exactly once.
+  A new purchase attempt after cancellation uses a fresh idempotency key.
   The session expires after approximately 30 minutes (plus 15 seconds for
   the API round trip). The signed webhook checks the session, amount and
   currency, then confirms a paid order or cancels an expired one and restores

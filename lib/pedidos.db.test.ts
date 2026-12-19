@@ -13,7 +13,7 @@ import {
 import type { DatosCheckout } from "./validaciones/checkout";
 
 /*
- * Integración de la transacción de pedidos (Fase 11) contra PostgreSQL real.
+ * Integración de las transacciones cortas de checkout contra PostgreSQL real.
  * Cada prueba trabaja con productos propios (sufijo único) que se crean antes
  * y se borran al final junto con sus pedidos: el seed no se toca. Se omiten
  * si no hay DATABASE_URL.
@@ -24,6 +24,7 @@ const hayBaseDeDatos = Boolean(process.env.DATABASE_URL);
 describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
   const sufijo = `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   let pedidos: typeof import("@/services/checkout");
+  let repositorio: typeof import("@/repositories/pedidos.repository");
   let prisma: (typeof import("./prisma"))["prisma"];
   let stripe: (typeof import("./stripe"))["stripe"];
   let POST: (typeof import("@/app/api/stripe/webhook/route"))["POST"];
@@ -80,6 +81,7 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
 
   beforeAll(async () => {
     pedidos = await import("@/services/checkout");
+    repositorio = await import("@/repositories/pedidos.repository");
     ({ prisma } = await import("./prisma"));
     ({ stripe } = await import("./stripe"));
     ({ POST } = await import("@/app/api/stripe/webhook/route"));
@@ -330,20 +332,68 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
     ).toBeNull();
   });
 
-  it("si Stripe falla, deshace el pedido y devuelve el stock", async () => {
+  it("la reserva está confirmada y sin bloqueos mientras Stripe sigue en curso", async () => {
+    const pieza = await producto(3);
+    const intento = datos([{ productoId: pieza.id, cantidad: 2 }]);
+    vi.mocked(stripe.checkout.sessions.create).mockImplementationOnce(
+      async () => {
+        const pedido = await prisma.pedido.findUniqueOrThrow({
+          where: { claveIdempotencia: intento.claveIdempotencia },
+        });
+        expect(pedido).toMatchObject({
+          estado: "pendiente",
+          stripeSessionId: null,
+          totalCentimos: 250_000,
+        });
+        const filas = await prisma.$queryRaw<{ stock: number }[]>`
+        SELECT stock FROM "Producto" WHERE id = ${pieza.id} FOR UPDATE NOWAIT`;
+        expect(filas).toEqual([{ stock: 1 }]);
+        return sesionAbierta(`cs_test_${pedido.codigo}`);
+      },
+    );
+    const resultado = await pedidos.crearPedido(intento);
+    expect(resultado.ok).toBe(true);
+    const pedido = await prisma.pedido.findUniqueOrThrow({
+      where: { claveIdempotencia: intento.claveIdempotencia },
+    });
+    expect(await repositorio.compensarFalloCheckout(pedido.id)).toBe(false);
+    expect(await stockDe(pieza.id)).toBe(1);
+  });
+
+  it("si Stripe falla, cancela el pedido y devuelve todas las unidades exactamente una vez", async () => {
     const a = await producto(1);
+    const b = await producto(5);
     const antes = await pedidosDePrueba();
-    const intento = datos([{ productoId: a.id, cantidad: 1 }]);
+    const intento = datos([
+      { productoId: a.id, cantidad: 1 },
+      { productoId: b.id, cantidad: 3 },
+    ]);
     vi.mocked(stripe.checkout.sessions.create).mockRejectedValueOnce(
       new Error("Stripe no disponible"),
     );
 
-    await expect(pedidos.crearPedido(intento)).rejects.toThrow();
-    expect(await stockDe(a.id)).toBe(1);
-    expect(await pedidosDePrueba()).toBe(antes);
-    await expect(pedidos.crearPedido(intento)).resolves.toMatchObject({
-      ok: true,
+    await expect(pedidos.crearPedido(intento)).rejects.toThrow(
+      pedidos.CheckoutCancelado,
+    );
+    const pedido = await prisma.pedido.findUniqueOrThrow({
+      where: { claveIdempotencia: intento.claveIdempotencia },
     });
+    expect(pedido).toMatchObject({
+      estado: "cancelado",
+      stripeSessionId: null,
+      caducadoEn: null,
+    });
+    expect([await stockDe(a.id), await stockDe(b.id)]).toEqual([1, 5]);
+    expect(await pedidosDePrueba()).toBe(antes + 1);
+    expect(await repositorio.compensarFalloCheckout(pedido.id)).toBe(false);
+    await expect(pedidos.crearPedido(intento)).rejects.toThrow(
+      pedidos.CheckoutCancelado,
+    );
+    expect(stripe.checkout.sessions.create).toHaveBeenCalledTimes(1);
+    expect([await stockDe(a.id), await stockDe(b.id)]).toEqual([1, 5]);
+    await expect(
+      pedidos.crearPedido(datos(intento.lineas)),
+    ).resolves.toMatchObject({ ok: true, repetido: false });
   });
 
   async function pedidoPendiente() {
