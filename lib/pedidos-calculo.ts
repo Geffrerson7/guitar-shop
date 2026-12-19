@@ -1,11 +1,11 @@
-import type { ProblemaLinea } from "@/features/checkout/tipos";
+import type { ProblemaLinea } from "@/types/checkout";
 
 /*
  * Cálculo de un pedido (Fase 11), puro y sin dependencias: decide si las
  * líneas pedidas se pueden servir con los productos **tal como están en la
  * base de datos** y calcula el total. Ningún importe sale del cliente.
  *
- * Lo usa la transacción de lib/pedidos.ts después de bloquear las filas de
+ * Lo usa la reserva de pedidos después de bloquear las filas de
  * los productos, así que el stock que recibe es el definitivo.
  */
 

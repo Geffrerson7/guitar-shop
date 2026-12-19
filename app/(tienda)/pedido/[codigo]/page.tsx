@@ -6,7 +6,7 @@ import VaciarCarritoPagado from "@/components/checkout/VaciarCarritoPagado";
 import Container from "@/components/ui/Container";
 import PageTitle from "@/components/ui/PageTitle";
 import { buttonClasses } from "@/components/ui/buttonStyles";
-import { AVISO_PAGO, TARJETA_PRUEBA } from "@/features/checkout/tipos";
+import { AVISO_PAGO, TARJETA_PRUEBA } from "@/types/checkout";
 import { getPedidoPorCodigo } from "@/lib/pedidos";
 import { enmascararEmail } from "@/lib/pedidos-calculo";
 import { formatPrice } from "@/utils/formatPrice";

@@ -14,11 +14,8 @@ export interface LineaCarrito {
 
 export type Carrito = readonly LineaCarrito[];
 
-/** Unidades máximas por línea, con independencia del stock. */
-export const MAX_POR_LINEA = 99;
-
-/** Productos distintos como máximo; acota también lo que se pide al servidor. */
-export const MAX_LINEAS = 50;
+import { MAX_LINEAS, MAX_POR_LINEA } from "@/lib/limites-carrito";
+export { MAX_LINEAS, MAX_POR_LINEA };
 
 export const CARRITO_VACIO: Carrito = Object.freeze([]);
 

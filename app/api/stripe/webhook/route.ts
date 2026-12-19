@@ -2,7 +2,7 @@ import { revalidateTag } from "next/cache";
 import type Stripe from "stripe";
 import { env } from "@/env";
 import { procesarEventoStripe } from "@/lib/eventos-stripe";
-import { cacheTags } from "@/lib/guitarras";
+import { cacheTags } from "@/lib/cache-tags";
 import { stripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";

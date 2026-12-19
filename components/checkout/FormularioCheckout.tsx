@@ -20,12 +20,10 @@ import {
   AVISO_PAGO,
   CAMPOS_CHECKOUT,
   CLAVE_PAGO,
-  ESTADO_INICIAL,
   TARJETA_PRUEBA,
   type CampoCheckout,
   type ErroresCheckout,
-  type ProblemaLinea,
-} from "@/features/checkout/tipos";
+} from "@/types/checkout";
 import { formatPrice } from "@/utils/formatPrice";
 
 /*
@@ -118,15 +116,6 @@ function CampoTexto({
   );
 }
 
-function textoProblema({ nombre, motivo, disponibles }: ProblemaLinea): string {
-  const pieza = nombre ?? "Una pieza del carrito";
-  if (motivo === "no-disponible") return `${pieza} ya no está a la venta.`;
-  if (motivo === "agotado") return `${pieza} se ha agotado.`;
-  return `${pieza}: solo ${
-    disponibles === 1 ? "queda 1 unidad" : `quedan ${disponibles} unidades`
-  }.`;
-}
-
 /**
  * El carrito vive en el navegador: hasta hidratar no se sabe qué hay en él,
  * así que el formulario (y su clave de idempotencia) solo existe en cliente.
@@ -161,56 +150,57 @@ function Checkout() {
   } = useProductosCarrito(ids, hidratado);
   const carrito = calcularCarrito(lineas, conocidos);
 
-  const [estado, enviar, enviando] = useActionState(
-    confirmarPedido,
-    ESTADO_INICIAL,
-  );
+  const [estado, enviar, enviando] = useActionState(confirmarPedido, null);
   // Una clave por intento de compra, generada en el navegador (este
   // componente solo se monta después de hidratar).
-  const [clave] = useState(() => crypto.randomUUID());
+  const [clave, setClave] = useState(() => crypto.randomUUID());
 
   const aviso = useRef<HTMLDivElement>(null);
   const lineasDelEnvio = useRef("");
 
   useEffect(() => {
-    if (estado.estado === "ok") {
-      if (estado.urlPago) {
+    if (!estado) return;
+    if (estado.ok) {
+      const { codigo, urlPago } = estado.data;
+      if (urlPago) {
         try {
           sessionStorage.setItem(
             CLAVE_PAGO,
-            JSON.stringify([estado.codigo, lineasDelEnvio.current]),
+            JSON.stringify([codigo, lineasDelEnvio.current]),
           );
         } catch {
           // Un navegador que bloquea el almacenamiento aún puede pagar.
         }
       }
-      window.location.assign(estado.urlPago ?? `/pedido/${estado.codigo}`);
+      window.location.assign(urlPago ?? `/pedido/${codigo}`);
       return;
     }
-    if (estado.estado === "error-campos") {
-      const primero = CAMPOS_CHECKOUT.find((c) => estado.errores[c]);
-      if (primero) document.getElementById(idCampo(primero))?.focus();
-      return;
-    }
-    if (estado.estado === "error" || estado.estado === "error-stock") {
-      aviso.current?.focus();
-    }
+    const primero = CAMPOS_CHECKOUT.find((c) => estado.fieldErrors?.[c]);
+    if (primero) document.getElementById(idCampo(primero))?.focus();
+    else aviso.current?.focus();
   }, [estado]);
 
   function onSubmit(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    if (enviando || estado.estado === "ok" || bloqueado || carrito.cargando)
-      return;
+    if (enviando || estado?.ok || bloqueado || carrito.cargando) return;
     const datos = new FormData(evento.currentTarget);
+    // Solo una compensación confirmada habilita un nuevo intento de compra.
+    if (estado?.fieldErrors?.claveIdempotencia) {
+      const nueva = crypto.randomUUID();
+      setClave(nueva);
+      datos.set("claveIdempotencia", nueva);
+    }
     datos.set("tema", document.documentElement.dataset.theme ?? "light");
     lineasDelEnvio.current = lineasEnviadas;
     startTransition(() => enviar(datos));
   }
 
-  if (estado.estado === "ok") {
+  if (estado?.ok) {
     return (
       <p role="status" className="mt-12 text-base text-ink-soft">
-        {estado.urlPago ? "Abriendo Stripe Checkout…" : "Abriendo tu pedido…"}
+        {estado.data.urlPago
+          ? "Abriendo Stripe Checkout…"
+          : "Abriendo tu pedido…"}
       </p>
     );
   }
@@ -234,7 +224,12 @@ function Checkout() {
   const bloqueado =
     !carrito.cargando &&
     carrito.lineas.some((linea) => linea.estado !== "disponible");
-  const errores = estado.estado === "error-campos" ? estado.errores : {};
+  const errores: ErroresCheckout = {};
+  for (const campo of CAMPOS_CHECKOUT) {
+    const mensaje = estado?.fieldErrors?.[campo]?.[0];
+    if (mensaje) errores[campo] = mensaje;
+  }
+  const problemas = estado?.fieldErrors?.lineas;
   const lineasEnviadas = JSON.stringify(
     lineas.map(({ productoId, cantidad }) => ({ productoId, cantidad })),
   );
@@ -251,24 +246,21 @@ function Checkout() {
           Datos del pedido
         </h2>
 
-        {(estado.estado === "error" || estado.estado === "error-stock") && (
+        {estado && !Object.keys(errores).length && (
           <div
             ref={aviso}
             tabIndex={-1}
             role="alert"
             className="mb-10 rounded-2xl border border-accent/40 bg-paper-deep/60 px-5 py-4 text-base text-ink focus:outline-none"
           >
-            {estado.estado === "error" ? (
-              <p>{estado.mensaje}</p>
+            {!problemas ? (
+              <p>{estado.error}</p>
             ) : (
               <>
-                <p className="font-medium">
-                  No hemos creado el pedido: el stock ha cambiado mientras
-                  comprabas.
-                </p>
+                <p className="font-medium">{estado.error}</p>
                 <ul className="mt-3 list-disc space-y-1 pl-5">
-                  {estado.problemas.map((problema) => (
-                    <li key={problema.productoId}>{textoProblema(problema)}</li>
+                  {problemas.map((problema, indice) => (
+                    <li key={indice}>{problema}</li>
                   ))}
                 </ul>
                 <p className="mt-3">

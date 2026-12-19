@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useCarrito } from "@/features/carrito/CarritoProvider";
-import { CLAVE_PAGO } from "@/features/checkout/tipos";
+import { CLAVE_PAGO } from "@/types/checkout";
 
 export default function VaciarCarritoPagado({ codigo }: { codigo: string }) {
   const { hidratado, lineas, vaciar } = useCarrito();

@@ -1,3 +1,5 @@
+import type { ActionResult } from "./action-result";
+
 /*
  * Contrato entre el formulario de checkout (cliente) y su Server Action
  * (Fase 11). Sin dependencias: el validador con Zod vive en el servidor
@@ -30,14 +32,10 @@ export interface ProblemaLinea {
   disponibles: number;
 }
 
-export type EstadoCheckout =
-  | { estado: "inicial" }
-  | { estado: "error-campos"; errores: ErroresCheckout }
-  | { estado: "error-stock"; problemas: ProblemaLinea[] }
-  | { estado: "error"; mensaje: string }
-  | { estado: "ok"; codigo: string; urlPago: string | null };
-
-export const ESTADO_INICIAL: EstadoCheckout = { estado: "inicial" };
+export type ResultadoCheckout = ActionResult<{
+  codigo: string;
+  urlPago: string | null;
+}>;
 
 export const AVISO_PAGO =
   "Pago de prueba con Stripe — no se realiza ningún cargo.";
