@@ -1,6 +1,6 @@
 import "server-only";
 import { Prisma, type EstadoPedido } from "@/generated/prisma/client";
-import type { ProblemaLinea } from "@/features/checkout/tipos";
+import type { ProblemaLinea } from "@/types/checkout";
 import {
   calcularPedido,
   esCodigoPedido,

@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
+import { cacheTags } from "@/lib/cache-tags";
 import { Prisma } from "@/generated/prisma/client";
 import {
   construirOrden,
@@ -26,12 +27,6 @@ import type { Categoria, Guitarra, GuitarraDetalle } from "@/types/guitarra";
  *   - `producto:<id>`    → solo el detalle de ese producto.
  *   - `categorias`       → lista de categorías.
  */
-
-export const cacheTags = {
-  productos: "productos",
-  producto: (id: number) => `producto:${id}`,
-  categorias: "categorias",
-} as const;
 
 const seleccion = {
   id: true,

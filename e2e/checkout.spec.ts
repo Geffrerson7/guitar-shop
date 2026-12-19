@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect, type Page } from "@playwright/test";
 import Stripe from "stripe";
-import { AVISO_PAGO } from "../features/checkout/tipos";
+import { AVISO_PAGO } from "../types/checkout";
 import { cerrarDb, limpiarPedidos, pedidosDe, stockDe } from "./db";
 
 /*

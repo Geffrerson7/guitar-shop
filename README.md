@@ -209,10 +209,11 @@ the hosted Stripe redirect.
 │   ├── checkout/            # Checkout form and order summary
 │   └── ui/                  # Container, Button, PageTitle and shared styles
 ├── features/carrito/        # Cart: reducer, localStorage format, store, provider, totals
-├── features/checkout/       # Form ↔ Server Action contract (fields, result states)
+├── types/checkout.ts        # Form ↔ Server Action contract
+├── services/checkout.ts     # Checkout orchestration
 ├── generated/prisma/        # Prisma Client (git-ignored, `prisma generate`)
 ├── hooks/                   # Client hooks (useReveal)
-├── lib/                     # Data access (getGuitarras…, pedidos), Prisma client, validators, fonts, site URL, SEO
+├── lib/                     # Catalog data, Prisma client, validators, fonts, site URL, SEO
 ├── prisma/
 │   ├── schema.prisma        # Categoria, Producto, Pedido and PedidoItem models
 │   ├── migrations/          # Versioned SQL migrations
@@ -338,9 +339,9 @@ can run in the browser.
   order transaction.
 - **Checkout and orders (Phase 11):** `/checkout` posts the cart (ids and
   quantities only) and the contact data to the `confirmarPedido` Server Action
-  (`app/checkout/actions.ts`). Zod validates everything again on the server
+  (`app/(tienda)/checkout/actions.ts`). Zod validates everything again on the server
   (`lib/validaciones/checkout.ts`; the browser only gets `autocomplete`, input
-  types and `required`). `crearPedido` (`lib/pedidos.ts`) runs one transaction:
+  types and `required`). `lib/pedidos.ts` runs one transaction:
   `SELECT … FOR UPDATE` of the products in id order, a pure check of stock and
   `activo` plus the total from database prices (`lib/pedidos-calculo.ts`), the
   stock decrement and the order with its lines (name, brand and unit price are

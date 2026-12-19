@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import { MAX_LINEAS, MAX_POR_LINEA } from "@/features/carrito/reducer";
-import type { CampoCheckout, ErroresCheckout } from "@/features/checkout/tipos";
+import { MAX_LINEAS, MAX_POR_LINEA } from "@/lib/limites-carrito";
+import type { CampoCheckout, ErroresCheckout } from "@/types/checkout";
 
 /*
  * Validación del checkout en el servidor (Fase 11). La del navegador
