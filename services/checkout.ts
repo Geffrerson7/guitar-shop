@@ -1,11 +1,19 @@
 import "server-only";
-import { reservarConSesion } from "@/lib/pedidos";
 import type Stripe from "stripe";
 import { revalidateTag, updateTag } from "next/cache";
 import { cacheTags } from "@/lib/cache-tags";
 import { crearLimitador } from "@/lib/limite-frecuencia";
-import { esCodigoPedido } from "@/lib/pedidos-calculo";
-import { monedaCheckout, stripe, urlCheckout } from "@/lib/stripe";
+import {
+  calcularPedido,
+  esCodigoPedido,
+  generarCodigoPedido,
+} from "@/lib/pedidos-calculo";
+import {
+  parametrosCheckout,
+  monedaCheckout,
+  stripe,
+  urlCheckout,
+} from "@/lib/stripe";
 import type { DatosCheckout } from "@/lib/validaciones/checkout";
 import * as pedidos from "@/repositories/pedidos.repository";
 import type { ProblemaLinea, ResultadoCheckout } from "@/types/checkout";
@@ -79,10 +87,49 @@ export async function crearPedido(
   const existente = await pedidos.pedidoPorClave(clave);
   if (existente) return reutilizarPedido(existente, clave);
 
-  const reserva = await reservarConSesion(datos, ahora);
-  if (!("ok" in reserva)) return reutilizarPedido(reserva.repetido, clave);
-  if (reserva.ok) actualizarStock(reserva.productoIds);
-  return reserva;
+  const reserva = await pedidos.reservarPedidoPendiente(
+    datos,
+    generarCodigoPedido(),
+    ahora,
+    (productos) => calcularPedido(datos.lineas, productos),
+  );
+  if ("repetido" in reserva) return reutilizarPedido(reserva.repetido, clave);
+  if (!reserva.ok) {
+    // El ganador pudo llevarse la última unidad mientras esperábamos el bloqueo.
+    const ganador = await pedidos.pedidoPorClave(clave);
+    return ganador ? reutilizarPedido(ganador, clave) : reserva;
+  }
+
+  const { pedido, items } = reserva;
+  const productoIds = items.map((i) => i.productoId);
+  let urlPago: string;
+  try {
+    // La transacción ya terminó. La URL solo sale después de guardar la sesión.
+    const sesion = await stripe.checkout.sessions.create(
+      parametrosCheckout(pedido.codigo, pedido.email, items, datos.tema),
+      { idempotencyKey: `checkout-${pedido.codigo}` },
+    );
+    const url = urlCheckout(sesion);
+    if (!url) throw new Error("Sesión de Stripe no utilizable");
+    await pedidos.asignarSesionStripe(pedido.id, sesion.id);
+    urlPago = url;
+  } catch {
+    if (await pedidos.compensarFalloCheckout(pedido.id)) {
+      actualizarStock(productoIds);
+      throw new CheckoutCancelado();
+    }
+    const actual = await pedidos.pedidoPorClave(clave);
+    if (actual) return reutilizarPedido(actual, clave);
+    throw new Error("No se pudo verificar el estado del pedido.");
+  }
+  actualizarStock(productoIds);
+  return {
+    ok: true,
+    codigo: pedido.codigo,
+    productoIds,
+    repetido: false,
+    urlPago,
+  };
 }
 
 function textoProblema({ nombre, motivo, disponibles }: ProblemaLinea) {
