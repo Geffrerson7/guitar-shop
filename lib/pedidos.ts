@@ -1,4 +1,5 @@
 import "server-only";
+import { pedidoPorClave } from "@/repositories/pedidos.repository";
 import { Prisma } from "@/generated/prisma/client";
 import type { ProblemaLinea } from "@/types/checkout";
 import {
@@ -7,7 +8,7 @@ import {
   type ProductoPedido,
 } from "@/lib/pedidos-calculo";
 import { prisma } from "@/lib/prisma";
-import { crearSesionCheckout, stripe, urlCheckout } from "@/lib/stripe";
+import { parametrosCheckout, stripe, urlCheckout } from "@/lib/stripe";
 import type { DatosCheckout } from "@/lib/validaciones/checkout";
 
 /*
@@ -51,35 +52,6 @@ class LineasNoDisponibles extends Error {
   }
 }
 
-async function pedidoPorClave(clave: string) {
-  return prisma.pedido.findUnique({
-    where: { claveIdempotencia: clave },
-    select: {
-      codigo: true,
-      estado: true,
-      stripeSessionId: true,
-      lineas: { select: { productoId: true } },
-    },
-  });
-}
-
-async function reutilizarPedido(
-  pedido: NonNullable<Awaited<ReturnType<typeof pedidoPorClave>>>,
-): Promise<ResultadoPedido> {
-  return {
-    ok: true,
-    codigo: pedido.codigo,
-    productoIds: pedido.lineas.map((l) => l.productoId),
-    repetido: true,
-    urlPago:
-      pedido.estado === "pendiente" && pedido.stripeSessionId
-        ? urlCheckout(
-            await stripe.checkout.sessions.retrieve(pedido.stripeSessionId),
-          )
-        : null,
-  };
-}
-
 function esViolacionDeUnicidad(error: unknown): boolean {
   return (
     error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -87,13 +59,13 @@ function esViolacionDeUnicidad(error: unknown): boolean {
   );
 }
 
-export async function crearPedido(
+export async function reservarConSesion(
   datos: DatosCheckout,
   ahora: Date = new Date(),
-): Promise<ResultadoPedido> {
-  const existente = await pedidoPorClave(datos.claveIdempotencia);
-  if (existente) return reutilizarPedido(existente);
-
+): Promise<
+  | ResultadoPedido
+  | { repetido: NonNullable<Awaited<ReturnType<typeof pedidoPorClave>>> }
+> {
   const ids = [...new Set(datos.lineas.map((l) => l.productoId))].sort(
     (a, b) => a - b,
   );
@@ -132,11 +104,14 @@ export async function crearPedido(
           },
           select: { id: true, codigo: true, email: true },
         });
-        const sesion = await crearSesionCheckout(
-          pedido.codigo,
-          pedido.email,
-          calculo.items,
-          datos.tema,
+        const sesion = await stripe.checkout.sessions.create(
+          parametrosCheckout(
+            pedido.codigo,
+            pedido.email,
+            calculo.items,
+            datos.tema,
+          ),
+          { idempotencyKey: `checkout-${pedido.codigo}` },
         );
         const urlPago = urlCheckout(sesion);
         if (!urlPago) throw new Error("Sesión de Stripe no utilizable");
@@ -156,7 +131,7 @@ export async function crearPedido(
     // mientras este esperaba el bloqueo de stock.
     if (error instanceof LineasNoDisponibles || esViolacionDeUnicidad(error)) {
       const ganador = await pedidoPorClave(datos.claveIdempotencia);
-      if (ganador) return reutilizarPedido(ganador);
+      if (ganador) return { repetido: ganador };
     }
     if (error instanceof LineasNoDisponibles) {
       return { ok: false, problemas: error.problemas };

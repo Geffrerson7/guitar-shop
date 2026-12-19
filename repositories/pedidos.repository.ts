@@ -1,6 +1,18 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+export function pedidoPorClave(claveIdempotencia: string) {
+  return prisma.pedido.findUnique({
+    where: { claveIdempotencia },
+    select: {
+      codigo: true,
+      estado: true,
+      stripeSessionId: true,
+      lineas: { select: { productoId: true } },
+    },
+  });
+}
+
 async function devolverStock(tx: Prisma.TransactionClient, pedidoId: number) {
   const lineas = await tx.pedidoItem.findMany({
     where: { pedidoId },

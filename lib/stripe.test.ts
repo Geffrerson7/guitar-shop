@@ -1,30 +1,19 @@
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
-import type Stripe from "stripe";
 
 vi.stubEnv("DATABASE_URL", "postgresql://u:p@localhost:5432/db");
-const { crearSesionCheckout, lineasStripe, stripe } = await import("./stripe");
+const { parametrosCheckout, lineasStripe } = await import("./stripe");
 
 it.each([
   ["dark", "#1c1917", "#c99a5b"],
   ["light", "#f5efe4", "#854d0e"],
 ] as const)(
-  "envía a Stripe la paleta del tema %s",
-  async (tema, fondo, boton) => {
-    const crear = vi
-      .spyOn(stripe.checkout.sessions, "create")
-      .mockResolvedValue({} as Stripe.Response<Stripe.Checkout.Session>);
-    try {
-      await crearSesionCheckout("pedido", "ana@example.com", [], tema);
-      expect(crear).toHaveBeenCalledWith(
-        expect.objectContaining({
-          branding_settings: { background_color: fondo, button_color: boton },
-        }),
-        { idempotencyKey: "checkout-pedido" },
-      );
-    } finally {
-      crear.mockRestore();
-    }
+  "prepara la paleta de Stripe para el tema %s",
+  (tema, fondo, boton) => {
+    expect(
+      parametrosCheckout("pedido", "ana@example.com", [], tema)
+        .branding_settings,
+    ).toEqual({ background_color: fondo, button_color: boton });
   },
 );
 
