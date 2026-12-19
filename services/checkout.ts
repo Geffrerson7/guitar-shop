@@ -1,21 +1,88 @@
 import "server-only";
+import { reservarConSesion } from "@/lib/pedidos";
 import type Stripe from "stripe";
 import { revalidateTag, updateTag } from "next/cache";
 import { cacheTags } from "@/lib/cache-tags";
 import { crearLimitador } from "@/lib/limite-frecuencia";
-import { crearPedido } from "@/lib/pedidos";
+import { esCodigoPedido } from "@/lib/pedidos-calculo";
+import { monedaCheckout, stripe, urlCheckout } from "@/lib/stripe";
 import type { DatosCheckout } from "@/lib/validaciones/checkout";
+import * as pedidos from "@/repositories/pedidos.repository";
 import type { ProblemaLinea, ResultadoCheckout } from "@/types/checkout";
 
-import { esCodigoPedido } from "@/lib/pedidos-calculo";
-import { monedaCheckout } from "@/lib/stripe";
-import * as pedidos from "@/repositories/pedidos.repository";
-export { crearPedido };
+type ResultadoPedido =
+  | {
+      ok: true;
+      codigo: string;
+      repetido: boolean;
+      productoIds: number[];
+      urlPago: string | null;
+    }
+  | { ok: false; problemas: ProblemaLinea[] };
 
 const limitador = crearLimitador({ maximo: 5, ventanaMs: 10 * 60_000 });
 
+export class CheckoutCancelado extends Error {
+  constructor() {
+    super(
+      "No hemos podido abrir Stripe Checkout. Hemos liberado la reserva. Puedes volver a intentarlo.",
+    );
+  }
+}
+
 function actualizarStock(ids: number[]) {
   for (const id of ids) updateTag(cacheTags.producto(id));
+}
+
+async function reutilizarPedido(
+  pedido: NonNullable<Awaited<ReturnType<typeof pedidos.pedidoPorClave>>>,
+  clave: string,
+): Promise<ResultadoPedido> {
+  // Otra instancia puede haber confirmado la reserva y seguir esperando a
+  // Stripe. No abrir una segunda sesión ni mantener conexiones al esperar.
+  for (const ms of [50, 150, 400]) {
+    if (pedido.estado !== "pendiente" || pedido.stripeSessionId) break;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    pedido = (await pedidos.pedidoPorClave(clave)) ?? pedido;
+  }
+  if (pedido.estado === "cancelado" && !pedido.stripeSessionId)
+    throw new CheckoutCancelado();
+  let urlPago = null;
+  if (pedido.estado === "pendiente") {
+    if (!pedido.stripeSessionId) throw new CheckoutEnCurso();
+    urlPago = urlCheckout(
+      await stripe.checkout.sessions.retrieve(pedido.stripeSessionId),
+    );
+  }
+  const productoIds = pedido.lineas.map((l) => l.productoId);
+  actualizarStock(productoIds);
+  return {
+    ok: true,
+    codigo: pedido.codigo,
+    productoIds,
+    repetido: true,
+    urlPago,
+  };
+}
+
+class CheckoutEnCurso extends Error {
+  constructor() {
+    super("Estamos preparando el pago. Vuelve a intentarlo en unos segundos.");
+  }
+}
+
+export async function crearPedido(
+  datos: DatosCheckout,
+  ahora = new Date(),
+): Promise<ResultadoPedido> {
+  const clave = datos.claveIdempotencia;
+  const existente = await pedidos.pedidoPorClave(clave);
+  if (existente) return reutilizarPedido(existente, clave);
+
+  const reserva = await reservarConSesion(datos, ahora);
+  if (!("ok" in reserva)) return reutilizarPedido(reserva.repetido, clave);
+  if (reserva.ok) actualizarStock(reserva.productoIds);
+  return reserva;
 }
 
 function textoProblema({ nombre, motivo, disponibles }: ProblemaLinea) {
@@ -45,12 +112,20 @@ export async function iniciarCheckout(
           "No hemos creado el pedido: el stock ha cambiado mientras comprabas.",
         fieldErrors: { lineas: resultado.problemas.map(textoProblema) },
       };
-    actualizarStock(resultado.productoIds);
     return {
       ok: true,
       data: { codigo: resultado.codigo, urlPago: resultado.urlPago },
     };
   } catch (error) {
+    if (error instanceof CheckoutCancelado) {
+      return {
+        ok: false,
+        error: error.message,
+        fieldErrors: { claveIdempotencia: ["Intento cancelado"] },
+      };
+    }
+    if (error instanceof CheckoutEnCurso)
+      return { ok: false, error: error.message };
     console.error(
       "checkout: no se pudo procesar el pedido",
       error instanceof Error ? error.name : typeof error,

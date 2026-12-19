@@ -39,12 +39,12 @@ export function urlCheckout(session: Stripe.Checkout.Session): string | null {
     : null;
 }
 
-export async function crearSesionCheckout(
+export function parametrosCheckout(
   codigo: string,
   email: string,
   items: readonly ItemPedido[],
   tema: DatosCheckout["tema"],
-) {
+): Stripe.Checkout.SessionCreateParams {
   // En un preview, SITE_URL puede apuntar al dominio canónico de producción.
   const preview = process.env.VERCEL_URL;
   const origen =
@@ -53,25 +53,22 @@ export async function crearSesionCheckout(
       : siteUrl;
   const retorno = new URL(`/pedido/${codigo}`, origen).toString();
 
-  return stripe.checkout.sessions.create(
-    {
-      mode: "payment",
-      // Colores paper y accent de app/globals.css para la página alojada.
-      branding_settings:
-        tema === "dark"
-          ? { background_color: "#1c1917", button_color: "#c99a5b" }
-          : { background_color: "#f5efe4", button_color: "#854d0e" },
-      allowed_payment_method_types: ["card"],
-      // Stripe mide el mínimo al recibir la petición. El margen de 15 s
-      // cubre el tránsito y el reintento sin arriesgar un expires_at inválido.
-      expires_at: Math.ceil(Date.now() / 1_000) + 30 * 60 + 15,
-      customer_email: email,
-      client_reference_id: codigo,
-      metadata: { codigo },
-      success_url: retorno,
-      cancel_url: retorno,
-      line_items: lineasStripe(items),
-    },
-    { idempotencyKey: `checkout-${codigo}` },
-  );
+  return {
+    mode: "payment",
+    // Colores paper y accent de app/globals.css para la página alojada.
+    branding_settings:
+      tema === "dark"
+        ? { background_color: "#1c1917", button_color: "#c99a5b" }
+        : { background_color: "#f5efe4", button_color: "#854d0e" },
+    allowed_payment_method_types: ["card"],
+    // Stripe mide el mínimo al recibir la petición. El margen de 15 s
+    // cubre el tránsito y el reintento sin arriesgar un expires_at inválido.
+    expires_at: Math.ceil(Date.now() / 1_000) + 30 * 60 + 15,
+    customer_email: email,
+    client_reference_id: codigo,
+    metadata: { codigo },
+    success_url: retorno,
+    cancel_url: retorno,
+    line_items: lineasStripe(items),
+  };
 }

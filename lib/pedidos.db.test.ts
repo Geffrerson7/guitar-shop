@@ -280,6 +280,12 @@ describe.skipIf(!hayBaseDeDatos)("pedidos contra PostgreSQL", () => {
 
     expect(primero).toMatchObject({ ok: true, repetido: false });
     expect(segundo).toMatchObject({ ok: true, repetido: true });
+    if (primero.ok && segundo.ok) {
+      expect(segundo.urlPago).toBe(primero.urlPago);
+      expect(stripe.checkout.sessions.retrieve).toHaveBeenCalledWith(
+        `cs_test_${primero.codigo}`,
+      );
+    }
     expect(primero.ok && segundo.ok && segundo.codigo).toBe(
       primero.ok && primero.codigo,
     );
