@@ -1,8 +1,6 @@
-import { revalidateTag } from "next/cache";
 import type Stripe from "stripe";
 import { env } from "@/env";
-import { procesarEventoStripe } from "@/lib/eventos-stripe";
-import { cacheTags } from "@/lib/cache-tags";
+import { procesarEventoStripe } from "@/services/checkout";
 import { stripe } from "@/lib/stripe";
 
 export const runtime = "nodejs";
@@ -23,9 +21,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    for (const id of await procesarEventoStripe(evento)) {
-      revalidateTag(cacheTags.producto(id), { expire: 0 });
-    }
+    await procesarEventoStripe(evento);
     return new Response(null, { status: 200 });
   } catch {
     console.error("stripe: no se pudo procesar el evento", evento.id);

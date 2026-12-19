@@ -1,9 +1,8 @@
 import "server-only";
-import { Prisma, type EstadoPedido } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type { ProblemaLinea } from "@/types/checkout";
 import {
   calcularPedido,
-  esCodigoPedido,
   generarCodigoPedido,
   type ProductoPedido,
 } from "@/lib/pedidos-calculo";
@@ -164,58 +163,4 @@ export async function crearPedido(
     }
     throw error;
   }
-}
-
-/** Resumen de un pedido para la página de confirmación. */
-export interface ResumenPedido {
-  codigo: string;
-  estado: EstadoPedido;
-  nombre: string;
-  email: string;
-  localidad: string;
-  provincia: string;
-  totalCentimos: number;
-  creadoEn: Date;
-  pagadoEn: Date | null;
-  caducadoEn: Date | null;
-  lineas: {
-    productoId: number;
-    nombre: string;
-    marca: string;
-    precioUnitarioCentimos: number;
-    cantidad: number;
-  }[];
-}
-
-/** Pedido por su código público, o `null` si no existe o no tiene formato. */
-export async function getPedidoPorCodigo(
-  codigo: string,
-): Promise<ResumenPedido | null> {
-  if (!esCodigoPedido(codigo)) return null;
-
-  return prisma.pedido.findUnique({
-    where: { codigo },
-    select: {
-      codigo: true,
-      estado: true,
-      nombre: true,
-      email: true,
-      localidad: true,
-      provincia: true,
-      totalCentimos: true,
-      creadoEn: true,
-      pagadoEn: true,
-      caducadoEn: true,
-      lineas: {
-        orderBy: { id: "asc" },
-        select: {
-          productoId: true,
-          nombre: true,
-          marca: true,
-          precioUnitarioCentimos: true,
-          cantidad: true,
-        },
-      },
-    },
-  });
 }
